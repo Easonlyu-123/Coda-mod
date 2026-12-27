@@ -6,6 +6,8 @@
 1. **播放时不自动熄屏**（`Sources/Coda/Features/Player/PlaybackLifecycle.swift`）：iOS 前台播放时开启 `UIApplication.shared.isIdleTimerDisabled = true`（覆盖歌词页与全屏播放页），暂停或切到后台自动恢复系统自动锁屏；无需额外权限。
 2. **洛雪音源优先并按序回退**（`Sources/Coda/Core/Player/Unblock/UnblockResolver.swift`）：由并行赛跑改为严格按「洛雪音源 → pyncmd → 已登录平台 → 其他平台 → 汽水」顺序尝试；洛雪单源超时放宽到 12 秒，增加直链 HEAD 探活；洛雪与 pyncmd 的临时失败不再缓存 10 分钟，其他音源失败记忆缩短到 60 秒；只有所有音源都失败才报播放错误，解决偶发「播放错误、退出重进又能放」的问题。
 
+3. **Apple Music 歌单导入并入「我喜欢的音乐」**（`Sources/Coda/Core/API/AppleMusicPlaylistImport.swift`、`Sources/Coda/Features/Pages/AppleMusicImportSheet.swift`、`Tests/CodaCoreTests/AppleMusicPlaylistParserTests.swift`）：导入时匹配到的歌按各自所属平台直接写入该平台的红心收藏，不再单独生成名为「Apple」的本地歌单；写入使用各平台独立账号会话，不切换当前登录平台；导入后刷新「我喜欢的音乐」与红心状态，并展示收藏成功/失败明细（各平台收藏互相独立）。
+
 ## 打包
 
 推送到 `main` 或手动触发 **Export Unsigned IPA** 工作流，在 Actions 的 Artifacts 中下载未签名 IPA（自签安装）。
