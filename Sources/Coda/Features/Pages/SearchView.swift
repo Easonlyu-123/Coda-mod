@@ -263,12 +263,18 @@ struct SearchView: View {
     @State private var searchKeywords: [String] = []
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
+    /// iOS 26+ TabView 的 `.searchable` 已提供系统搜索框，此时隐藏页内搜索框，
+    /// 由系统搜索词直接驱动结果，避免上下两个重复输入框。
+    var usesSystemSearchBar = false
+    private let systemQuery: String
     #if os(iOS)
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
-    init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
+    init(query: String, focusRequested: Binding<Bool> = .constant(false), usesSystemSearchBar: Bool = false) {
         _focusRequested = focusRequested
+        self.usesSystemSearchBar = usesSystemSearchBar
+        systemQuery = query
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
         _searchText = State(initialValue: query)
     }
@@ -284,6 +290,11 @@ struct SearchView: View {
             #endif
         }
         .onChange(of: searchText) { newValue in
+            model.setQuery(newValue)
+        }
+        .onChange(of: systemQuery) { newValue in
+            guard usesSystemSearchBar else { return }
+            searchText = newValue
             model.setQuery(newValue)
         }
         .appRootNavigationTitle(searchText.isEmpty
@@ -322,10 +333,12 @@ struct SearchView: View {
             searchContent
             #else
             VStack(spacing: 0) {
-                inlineSearchField
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    .pageHeaderTopPadding(8)
-                    .padding(.bottom, Theme.Spacing.component)
+                if !usesSystemSearchBar {
+                    inlineSearchField
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                        .pageHeaderTopPadding(8)
+                        .padding(.bottom, Theme.Spacing.component)
+                }
                 searchContent
             }
             #endif
@@ -385,13 +398,13 @@ struct SearchView: View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
+                if !usesSystemSearchBar && (UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled) {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
                         .pageHeaderTopPadding(8)
                 }
                 #else
-                if phoneLayout.isEnabled {
+                if !usesSystemSearchBar && phoneLayout.isEnabled {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
                         .pageHeaderTopPadding(8)

@@ -813,6 +813,7 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
+    @State private var tabSearchQuery = ""
 
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
@@ -1037,23 +1038,39 @@ public struct IOSMainWindow: View {
     @available(iOS 26.0, *)
     private var iOS26TabView: some View {
         TabView(selection: $selectedTab) {
-            Tab("推荐", systemImage: "house", value: .home) {
+            Tab(value: .home) {
                 tabStack(.home) { HomeView() }
+            } label: {
+                iosTabLabel("推荐", systemImage: "house", isSelected: selectedTab == .home)
             }
-            Tab("我的", systemImage: "person.crop.circle", value: .library) {
+            Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
+            } label: {
+                iosTabLabel("我的", systemImage: "person.crop.circle", isSelected: selectedTab == .library)
             }
-            // `.search` role is what makes iOS 26 pin Search as its own Liquid
-            // Glass orb at the trailing edge at all times: expanded it sits
-            // beside 推荐/我的, minimized it stays on the right while only the
-            // selected tab remains as the left orb and the mini player moves
-            // inline between them. No `.searchable` here so Coda's in-page
-            // search field stays the single search entry point.
-            Tab("探索", systemImage: "magnifyingglass", value: .search, role: .search) {
-                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
+            // iOS 26/27 中，`.search` role 需要配合 TabView 上的 `.searchable`
+            // 才会被系统作为 pinned tab 固定为最右侧独立液态玻璃圆球（展开与收起
+            // 都独立）；`.tabViewSearchActivation(.searchTabSelection)` 保证在
+            // iOS 27 上同样保持独立圆球形态。
+            Tab(value: .search, role: .search) {
+                tabStack(.search) {
+                    SearchView(query: tabSearchQuery, usesSystemSearchBar: true)
+                        .id(account.sessionRevision)
+                }
             }
         }
         .tint(Theme.accent)
+        .searchable(text: $tabSearchQuery, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
+        .tabViewSearchActivation(.searchTabSelection)
+    }
+
+    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏对部分 SF Symbol
+    /// （如「我的」）不会跟随 TabView 的 tint，这里按选中状态直接指定主题色。
+    private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool) -> some View {
+        Label(title, systemImage: systemImage)
+            .foregroundStyle(
+                isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.65))
+            )
     }
     #endif
 

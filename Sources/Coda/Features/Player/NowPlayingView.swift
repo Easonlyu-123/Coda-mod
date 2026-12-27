@@ -1531,9 +1531,12 @@ struct NowPlayingTrackMoreMenu: View {
             moreButtonLabel
         }
         .menuOrder(.fixed)
+        // 自定义 ButtonStyle 会渗透到 Menu 的每一项，导致 iOS 26/27 上
+        // 菜单行只有按压动画而不执行动作；用 .borderless 恢复菜单项原生
+        // 行为与系统按压反馈。
+        .buttonStyle(.borderless)
         .tint(.white)
         .preferredColorScheme(.dark)
-        .buttonStyle(.pressable)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
         .accessibilityLabel("更多操作")

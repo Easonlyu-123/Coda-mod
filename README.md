@@ -1,5 +1,5 @@
 > **本仓库是 [zylovehh/Coda](https://github.com/zylovehh/Coda) 的修改版**，基于上游 commit [`eebd510`](https://github.com/zylovehh/Coda/commit/eebd510075a9633616fddd98dde70f18516437be)。
-> 仅做下述两处小改动，其余代码与资源保持原版不变。原项目以 AGPL-3.0-or-later 发布，版权归原作者及贡献者所有，详见 [LICENSE](LICENSE)。
+> 仅做下述小改动，其余代码与资源保持原版不变。原项目以 AGPL-3.0-or-later 发布，版权归原作者及贡献者所有，详见 [LICENSE](LICENSE)。
 
 ## 本仓库相对上游的改动
 
@@ -8,9 +8,11 @@
 
 3. **Apple Music 歌单导入并入「我喜欢的音乐」**（`Sources/Coda/Core/API/AppleMusicPlaylistImport.swift`、`Sources/Coda/Features/Pages/AppleMusicImportSheet.swift`、`Tests/CodaCoreTests/AppleMusicPlaylistParserTests.swift`）：导入时匹配到的歌按各自所属平台直接写入该平台的红心收藏，不再单独生成名为「Apple」的本地歌单；写入使用各平台独立账号会话，不切换当前登录平台；导入后刷新「我喜欢的音乐」与红心状态，并展示收藏成功/失败明细（各平台收藏互相独立）。
 
-4. **底部液态玻璃栏对齐 Apple Music**（`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/GlassTabBar.swift`、`Tests/CodaCoreTests/AppleMusicChromeLayoutTests.swift`）：搜索「探索」设为系统 `.search` role 固定在最右侧独立液态玻璃圆球；iOS 26 标签栏改为向下滚动收起，并在 TabView 上显式设置主题强调色保证三项选中一致变红（`tabBarMinimizeBehavior(.onScrollDown)`），选中项缩成左侧液态玻璃圆球、搜索保留为右侧圆球，迷你播放条从上方下移到两球中间并共用系统液态玻璃表面；收起态播放按钮加圆形高光、封面加细描边；新增搜索置底的纯逻辑测试。
+4. **底部液态玻璃栏对齐 Apple Music**（`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/GlassTabBar.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Tests/CodaCoreTests/AppleMusicChromeLayoutTests.swift`）：搜索设为系统 `.search` role 并在 TabView 上启用 `.searchable` 与 `.tabViewSearchActivation(.searchTabSelection)`，使其在展开与收起状态下都固定为最右侧独立液态玻璃圆球，并由系统搜索框驱动搜索结果；「推荐 / 我的」按选中状态显式设置主题色标签，修复 iOS 26/27 下「我的」选中不变红；向下滚动收起为左侧选中圆球 + 右侧搜索圆球，迷你播放条下移到两球中间并共用系统液态玻璃表面；收起态播放按钮加圆形高光、封面加细描边；新增搜索置底的纯逻辑测试。
 
 5. **播放偶发失败与加载缓慢的稳健性修复**（`Sources/Coda/Core/Player/Unblock/AudioSourceHTTPClient.swift`、`Sources/Coda/Core/Player/Unblock/UnblockResolver.swift`、`Sources/Coda/Core/Player/PlayerService.swift`、`Tests/CodaCoreTests/AudioSourceRetryTests.swift`）：音源请求对 408/429/5xx 与超时/断线自动重试一次；HEAD 探活只淘汰确定失效的 404/410，不再把需要播放 Referer 的 403 直链误判为死链；放宽按序取链超时预算并缩短失败记忆；平台直链下载失败时也允许救援换源一次，全部音源穷尽后才报播放错误；新增重试判定与探活判定的逻辑测试。
+
+6. **播放页「…」菜单项可点开**（`Sources/Coda/Features/Player/NowPlayingView.swift`）：去掉施加在 `Menu` 上的自定义 `.pressable` 按钮样式（它会渗透到菜单每一行，使 iOS 26/27 上菜单项只有按压动画却不执行动作），改为 `.borderless` 恢复系统原生菜单项行为。
 
 ## 打包
 
