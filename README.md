@@ -8,7 +8,7 @@
 
 3. **Apple Music 歌单导入并入「我喜欢的音乐」**（`Sources/Coda/Core/API/AppleMusicPlaylistImport.swift`、`Sources/Coda/Features/Pages/AppleMusicImportSheet.swift`、`Tests/CodaCoreTests/AppleMusicPlaylistParserTests.swift`）：导入时匹配到的歌按各自所属平台直接写入该平台的红心收藏，不再单独生成名为「Apple」的本地歌单；写入使用各平台独立账号会话，不切换当前登录平台；导入后刷新「我喜欢的音乐」与红心状态，并展示收藏成功/失败明细（各平台收藏互相独立）。
 
-4. **底部液态玻璃栏对齐 Apple Music**（`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/GlassTabBar.swift`、`Tests/CodaCoreTests/AppleMusicChromeLayoutTests.swift`）：搜索「探索」移到最右；iOS 26 标签栏改为向下滚动收起（`tabBarMinimizeBehavior(.onScrollDown)`），选中项缩成左侧液态玻璃圆球、搜索保留为右侧圆球，迷你播放条从上方下移到两球中间并共用系统液态玻璃表面；收起态播放按钮加圆形高光、封面加细描边；新增搜索置底的纯逻辑测试。
+4. **底部液态玻璃栏对齐 Apple Music**（`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/GlassTabBar.swift`、`Tests/CodaCoreTests/AppleMusicChromeLayoutTests.swift`）：搜索「探索」设为系统 `.search` role 固定在最右侧独立液态玻璃圆球；iOS 26 标签栏改为向下滚动收起，并在 TabView 上显式设置主题强调色保证三项选中一致变红（`tabBarMinimizeBehavior(.onScrollDown)`），选中项缩成左侧液态玻璃圆球、搜索保留为右侧圆球，迷你播放条从上方下移到两球中间并共用系统液态玻璃表面；收起态播放按钮加圆形高光、封面加细描边；新增搜索置底的纯逻辑测试。
 
 ## 打包
 
