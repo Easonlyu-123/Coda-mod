@@ -365,9 +365,9 @@ private struct SiriWaveformView: View {
                         let x = size.width * CGFloat(step) / CGFloat(steps)
                         let normalized = (x / size.width - 0.5) * 2
                         let envelope = pow(max(0, 1 - normalized * normalized), 1.3)
+                        let wave = sin(Double(normalized) * 5.0 + time * ribbon.speed + ribbon.phase)
                         let y = midY + ribbon.offset
-                            + sin(normalized * 5.0 + time * ribbon.speed + ribbon.phase)
-                            * amplitude * ribbon.scale * envelope
+                            + CGFloat(wave) * amplitude * ribbon.scale * envelope
                         if step == 0 {
                             path.move(to: CGPoint(x: x, y: y))
                         } else {
