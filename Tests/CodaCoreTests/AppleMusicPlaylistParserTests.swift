@@ -75,4 +75,50 @@ struct AppleMusicPlaylistParserTests {
         #expect(AppleMusicPlaylistParser.parseISODuration("PT45S") == 45_000)
         #expect(AppleMusicPlaylistParser.parseISODuration("bogus") == 0)
     }
+
+    // MARK: - Favorites mapping
+
+    private func decodeTrack(_ json: String) throws -> Track {
+        try JSONDecoder().decode(Track.self, from: Data(json.utf8))
+    }
+
+    private func song(_ source: ProviderSongSource, mid: String? = nil,
+                      trackID: String? = nil) -> ProviderSong {
+        ProviderSong(id: 99, name: "Song", artists: "Artist", album: "Album",
+                     coverURL: nil, duration: 180, source: source,
+                     qqMid: mid, qishui: trackID.map(QishuiTrackReference.init(trackID:)))
+    }
+
+    @Test func favoriteTargetUsesNeteaseTrackID() throws {
+        let track = try decodeTrack(#"{"id":4242,"name":"Song"}"#)
+        #expect(AppleMusicFavoriteMapping.target(provider: .netease, track: track, providerSong: nil)
+                == AppleMusicFavoriteTarget(provider: .netease, neteaseTrackID: 4242, providerSong: nil))
+    }
+
+    @Test func favoriteTargetKeepsOriginalProviderSong() throws {
+        let track = try decodeTrack(#"{"id":4242,"name":"Song"}"#)
+        let qq = song(.qq, mid: "abc")
+        let kugou = song(.kugou)
+        let qishui = song(.qishui, trackID: "t-1")
+        #expect(AppleMusicFavoriteMapping.target(provider: .qq, track: track, providerSong: qq)?.providerSong == qq)
+        #expect(AppleMusicFavoriteMapping.target(provider: .kugou, track: track, providerSong: kugou)?.providerSong == kugou)
+        #expect(AppleMusicFavoriteMapping.target(provider: .qishui, track: track, providerSong: qishui)?.providerSong == qishui)
+    }
+
+    @Test func favoriteTargetRejectsInvalidOrMismatchedPlatforms() throws {
+        let track = try decodeTrack(#"{"id":4242,"name":"Song"}"#)
+        let qq = song(.qq, mid: "abc")
+        #expect(AppleMusicFavoriteMapping.target(provider: .netease, track: track, providerSong: qq) == nil)
+        #expect(AppleMusicFavoriteMapping.target(provider: .qq, track: track, providerSong: song(.qq)) == nil)
+        #expect(AppleMusicFavoriteMapping.target(provider: .qishui, track: track, providerSong: song(.qishui)) == nil)
+        let empty = try decodeTrack(#"{"id":0,"name":"Song"}"#)
+        #expect(AppleMusicFavoriteMapping.target(provider: .netease, track: empty, providerSong: nil) == nil)
+    }
+
+    @Test func recognizesLikedListNames() {
+        #expect(AppleMusicFavoriteMapping.isLikedListName("我喜欢"))
+        #expect(AppleMusicFavoriteMapping.isLikedListName(" 我喜欢的音乐 "))
+        #expect(AppleMusicFavoriteMapping.isLikedListName("我的喜欢"))
+        #expect(!AppleMusicFavoriteMapping.isLikedListName("周末放松"))
+    }
 }
