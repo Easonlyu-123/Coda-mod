@@ -814,7 +814,6 @@ public struct IOSMainWindow: View {
 
     @State private var selectedTab: IOSTab = .home
     @State private var tabSearchQuery = ""
-
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
@@ -1031,7 +1030,8 @@ public struct IOSMainWindow: View {
             .tabBarMinimizeBehavior(.onScrollDown)
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
-                colorScheme: resolvedColorScheme
+                colorScheme: resolvedColorScheme,
+                selectedTab: $selectedTab
             ))
     }
 
@@ -1048,18 +1048,19 @@ public struct IOSMainWindow: View {
             } label: {
                 iosTabLabel("我的", systemImage: "person.crop.circle", isSelected: selectedTab == .library)
             }
-            // iOS 26/27：`.search` role 让收起态搜索保留为最右圆球；配合
-            // TabView 的 `.searchable` 使点开搜索后出现系统搜索框（与 Apple
-            // Music 一致），而展开态三个标签仍合在同一条液态玻璃 Dock 中。
-            Tab("探索", systemImage: "magnifyingglass", value: .search, role: .search) {
+            // 搜索保持普通标签（不使用 .search role）：iOS 26 会给 .search role
+            // 始终套用独立的尾部圆球，展开态就无法与「推荐 / 我的」合成一整条
+            // Dock 栏。收起态右侧的搜索圆球由 bottomAccessory 在 .inline 时补上，
+            // 于是展开为三键合一、收起为左选中圆球 + 中间迷你条 + 右搜索圆球。
+            Tab("探索", systemImage: "magnifyingglass", value: .search) {
                 tabStack(.search) {
                     SearchView(query: tabSearchQuery, usesSystemSearchBar: true)
                         .id(account.sessionRevision)
+                        .searchable(text: $tabSearchQuery, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
                 }
             }
         }
         .tint(Theme.accent)
-        .searchable(text: $tabSearchQuery, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
     }
 
     /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏对部分 SF Symbol
@@ -1184,12 +1185,16 @@ private struct NowPlayingLoginPresenter: ViewModifier {
 private struct MiniPlayerAccessoryModifier: ViewModifier {
     let transitionNamespace: Namespace.ID
     let colorScheme: ColorScheme
+    @Binding var selectedTab: IOSTab
 
     /// Always attached so the TabView keeps its identity: adding the
     /// accessory later would rebuild every tab on first playback.
     func body(content: Content) -> some View {
         content.tabViewBottomAccessory {
-            IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
+            IOSMiniPlayerAccessory(
+                transitionNamespace: transitionNamespace,
+                selectedTab: $selectedTab
+            )
                 .environment(\.colorScheme, colorScheme)
         }
     }
@@ -1198,11 +1203,38 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
 @available(iOS 26.0, *)
 private struct IOSMiniPlayerAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.colorScheme) private var colorScheme
+    @Binding var selectedTab: IOSTab
     let transitionNamespace: Namespace.ID
 
     var body: some View {
-        IOSMiniPlayerBar(presentation: presentation)
-            .nowPlayingTransitionSource(in: transitionNamespace)
+        let isInline = placement.map { $0 == .inline } ?? false
+        HStack(spacing: isInline ? 6 : 0) {
+            if isInline {
+                Spacer(minLength: 0)
+            }
+            IOSMiniPlayerBar(presentation: presentation)
+                .nowPlayingTransitionSource(in: transitionNamespace)
+            if isInline {
+                Spacer(minLength: 0)
+                Button {
+                    selectedTab = .search
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .background {
+                            Circle()
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("搜索")
+            }
+        }
+        .frame(maxWidth: isInline ? .infinity : nil)
     }
 
     private var presentation: IOSMiniPlayerBar.Presentation {

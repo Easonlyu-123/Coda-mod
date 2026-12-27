@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 #if os(iOS)
 // SPDX-License-Identifier: GPL-3.0-only
@@ -1482,12 +1485,11 @@ struct NowPlayingTrackMoreMenu: View {
     var onAddToPlaylist: (() -> Void)? = nil
     var onOpenDestination: ((Destination) -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
-
-    #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
-    @State private var showsMorePopover = false
+    #if os(iOS)
+    @Environment(\.openLogin) private var openLogin
     #else
-    @State private var showsMoreSheet = false
+    @State private var showsMorePopover = false
     #endif
 
     var body: some View {
@@ -1527,33 +1529,214 @@ struct NowPlayingTrackMoreMenu: View {
         .accessibilityLabel("更多操作")
         .accessibilityIdentifier(accessibilityID)
         #else
-        // iOS 26/27 的 SwiftUI Menu 在全屏播放页里存在命中测试异常：菜单能弹出、
-        // 各项按下去有动画却不执行动作。改用普通按钮打开原生 Sheet，保证每一
-        // 项都是真正可点的 SwiftUI Button。
-        Button {
-            showsMoreSheet = true
-        } label: {
-            moreButtonLabel
-        }
-        .buttonStyle(.pressable)
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
-        .sheet(isPresented: $showsMoreSheet) {
-            NowPlayingMoreActionsSheet(
-                track: track,
-                showsLyricsAdjustment: showsLyricsAdjustment,
-                showsPlaybackControls: showsPlaybackControls,
-                onOpenDestination: onOpenDestination
-            )
-            .environmentObject(player)
-            .environmentObject(account)
-            .preferredColorScheme(.dark)
-            .presentationDetents([.medium, .large])
-        }
-        .accessibilityLabel("更多操作")
-        .accessibilityIdentifier(accessibilityID)
+        // 用 UIKit 原生 UIMenu 而不是 SwiftUI Menu：外观与上游「…」浮层菜单一致，
+        // 但菜单项走 UIAction 闭包，规避 iOS 26/27 下 SwiftUI Menu 在全屏播放页里
+        // 按压有动画却不执行动作的问题。
+        NativeMoreMenuButton(elements: nativeMenuElements(), tint: usesPortraitStyle ? .white : tint)
+            .frame(width: usesPortraitStyle ? 40 : 44, height: usesPortraitStyle ? 40 : 44)
+            .accessibilityLabel("更多操作")
+            .accessibilityIdentifier(accessibilityID)
         #endif
     }
+
+    #if os(iOS)
+    private func nativeMenuElements() -> [UIMenuElement] {
+        var elements: [UIMenuElement] = []
+        let openDestination = onOpenDestination
+
+        if showsPlaybackControls {
+            if player.isFMMode {
+                elements.append(UIAction(title: "不喜欢，换一首", image: UIImage(systemName: "trash")) { [weak player] _ in
+                    player?.fmTrash()
+                })
+            } else {
+                elements.append(UIAction(title: "随机播放", image: UIImage(systemName: "shuffle"),
+                                         attributes: player.shuffleEnabled ? .disabled : []) { [weak player] _ in
+                    player?.toggleShuffle()
+                })
+                let repeatTitle = player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环")
+                elements.append(UIAction(title: repeatTitle,
+                                         image: UIImage(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")) { [weak player] _ in
+                    player?.cycleRepeatMode()
+                })
+            }
+            elements.append(UIAction(title: "播放列表", image: UIImage(systemName: "list.bullet"),
+                                     attributes: player.isFMMode ? .disabled : []) { [weak player] _ in
+                guard let player else { return }
+                player.activePanel = player.activePanel == .queue ? nil : .queue
+            })
+            elements.append(UIMenu.separator())
+        }
+
+        var lyricsItems: [UIMenuElement] = LyricsSource.allCases.map { source in
+            UIAction(title: source.title, image: source == player.lyricsSource ? UIImage(systemName: "checkmark") : nil) { [weak player] _ in
+                Task { await player?.selectLyricsSource(source) }
+            }
+        }
+        let lyricsStatus = nativeLyricsStatus
+        if !lyricsStatus.isEmpty {
+            lyricsItems.append(UIMenu.separator())
+            lyricsItems.append(UIAction(title: lyricsStatus, attributes: .disabled) { _ in })
+        }
+        elements.append(UIMenu(title: player.lyricsSourceLoading ? "歌词来源（加载中…）" : "歌词来源",
+                               image: UIImage(systemName: "quote.bubble"),
+                               options: .displayAsMenu,
+                               children: lyricsItems))
+
+        if showsLyricsAdjustment {
+            let timingAttributes: UIAction.Attributes =
+                (player.lyrics?.isEmpty != false || player.currentTrack?.id != track.id) ? .disabled : []
+            elements.append(UIAction(title: "延后 0.2 秒（歌词快了）", image: UIImage(systemName: "arrow.left"),
+                                     attributes: timingAttributes) { [weak player] _ in
+                player?.adjustLyricsTiming(by: -2)
+            })
+            elements.append(UIAction(title: "还原歌词时间", image: UIImage(systemName: "arrow.counterclockwise"),
+                                     attributes: timingAttributes) { [weak player] _ in
+                player?.setLyricsTiming(steps: 0)
+            })
+            elements.append(UIAction(title: "提前 0.2 秒（歌词慢了）", image: UIImage(systemName: "arrow.right"),
+                                     attributes: timingAttributes) { [weak player] _ in
+                player?.adjustLyricsTiming(by: 2)
+            })
+        }
+
+        elements.append(UIMenu.separator())
+        var timerItems: [UIMenuElement] = []
+        if let activeStatus = nativeSleepTimerStatus {
+            timerItems.append(UIAction(title: activeStatus, image: UIImage(systemName: "timer"), attributes: .disabled) { _ in })
+            timerItems.append(UIMenu.separator())
+        }
+        for minutes in [15, 30, 45, 60, 90] {
+            timerItems.append(UIAction(title: "\(minutes) 分钟",
+                                       attributes: player.hasCurrentTrack ? [] : .disabled) { [weak player] _ in
+                player?.sleepTimer.schedule(afterMinutes: minutes)
+            })
+        }
+        timerItems.append(UIAction(title: "当前歌曲结束时停止", image: UIImage(systemName: "music.note"),
+                                   attributes: player.hasCurrentTrack ? [] : .disabled) { [weak player] _ in
+            player?.sleepTimer.scheduleAtEndOfCurrentTrack()
+        })
+        if player.sleepTimer.state.isActive {
+            timerItems.append(UIMenu.separator())
+            timerItems.append(UIAction(title: "取消睡眠定时", attributes: .destructive) { [weak player] _ in
+                player?.sleepTimer.cancel()
+            })
+        }
+        elements.append(UIMenu(title: "睡眠定时",
+                               image: UIImage(systemName: player.sleepTimer.state.isActive ? "timer.circle.fill" : "timer"),
+                               options: .displayAsMenu,
+                               children: timerItems))
+        elements.append(UIMenu.separator())
+
+        if track.album.id != 0 {
+            let album = track.album
+            elements.append(UIAction(title: "前往专辑：" + album.name,
+                                     image: UIImage(systemName: "music.note.list")) { _ in
+                openDestination?(.album(album.id))
+            })
+        }
+        let artistItems = track.artists.filter { $0.id != 0 }.map { artist in
+            UIAction(title: artist.name) { _ in
+                openDestination?(.artist(artist.id))
+            }
+        }
+        if !artistItems.isEmpty {
+            elements.append(UIMenu(title: "前往歌手", image: UIImage(systemName: "music.mic"),
+                                   options: .displayAsMenu, children: artistItems))
+        }
+        if let url = track.musicShareURL {
+            elements.append(UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                Self.presentShareSheet(url)
+            })
+        }
+        if let downloadElement = nativeDownloadElement() {
+            elements.append(downloadElement)
+        }
+        if !usesPortraitStyle {
+            elements.append(UIAction(title: "复制链接", image: UIImage(systemName: "link")) { _ in
+                Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
+                ToastCenter.shared.show(String(localized: "链接已复制"))
+            })
+        }
+        return elements
+    }
+
+    private var nativeLyricsStatus: String {
+        let mode = LyricsSource.saved(for: player.currentTrack?.id ?? 0)
+        if mode == .automatic && player.lyricsSourceLoading { return "自动优选中…" }
+        guard let source = player.resolvedLyricsSource else { return "" }
+        let wordTimed = player.lyrics?.lines.contains { ($0.words?.count ?? 0) > 1 } == true
+        let format = player.lyrics?.isInstrumental == true ? "纯音乐" : (wordTimed ? "逐字歌词" : "逐行歌词")
+        return "当前：\(source.title) · \(format)"
+    }
+
+    private var nativeSleepTimerStatus: String? {
+        switch player.sleepTimer.state {
+        case .inactive:
+            return nil
+        case .countdown(let deadline):
+            return String.localizedStringWithFormat(String(localized: "剩余 %@"),
+                                                    Formatters.duration(max(0, deadline.timeIntervalSinceNow)))
+        case .endOfCurrentTrack:
+            return String(localized: "将在当前歌曲结束时停止")
+        }
+    }
+
+    private func nativeDownloadElement() -> UIMenuElement? {
+        guard account.provider.supportsDownloads && track.platformSong?.kugouCloud == nil else { return nil }
+        let downloads = DownloadManager.shared
+        let track = self.track
+        let account = self.account
+        let settings = self.settings
+        let openLogin = self.openLogin
+        let enqueue: () -> Void = {
+            guard account.isLoggedIn else { openLogin(); return }
+            MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
+                Task { await downloads.enqueue(track: track, quality: settings.audioQuality.rawValue, allowsMetered: metered) }
+            }
+        }
+        guard let job = downloads.jobsByTrackID[track.id] else {
+            return UIAction(title: "下载", image: UIImage(systemName: "arrow.down.circle")) { _ in enqueue() }
+        }
+        if job.status == .complete {
+            return UIAction(title: "移除下载", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                Task { await downloads.deleteLocalAudio(trackID: track.id) }
+            }
+        }
+        if [.queued, .resolving, .downloading, .verifying, .waitingNetwork].contains(job.status) {
+            var actions: [UIMenuElement] = []
+            if job.status != .verifying {
+                actions.append(UIAction(title: "暂停下载", image: UIImage(systemName: "pause")) { _ in
+                    Task { await downloads.pause(job.id) }
+                })
+            }
+            actions.append(UIAction(title: "取消下载", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
+                Task { await downloads.cancel(job.id) }
+            })
+            return UIMenu(title: "下载管理", options: .displayAsMenu, children: actions)
+        }
+        if job.status.canResume {
+            return UIAction(title: "继续下载", image: UIImage(systemName: "play")) { _ in
+                MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
+                    Task { await downloads.resume(job.id, allowsMetered: metered) }
+                }
+            }
+        }
+        return UIAction(title: "下载", image: UIImage(systemName: "arrow.down.circle")) { _ in enqueue() }
+    }
+
+    private static func presentShareSheet(_ url: URL) {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+        var presenter = root
+        while let presented = presenter.presentedViewController { presenter = presented }
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.popoverPresentationController?.sourceView = presenter.view
+        presenter.present(controller, animated: true)
+    }
+    #endif
 
     private var moreButtonLabel: some View {
         Image(systemName: "ellipsis")
@@ -1764,149 +1947,25 @@ struct NowPlayingTrackMoreMenu: View {
 
 
 #if os(iOS)
-/// iOS 26/27 下 SwiftUI Menu 在全屏播放页里的菜单项存在命中测试异常（能弹出、
-/// 按压有动画但不执行动作），改用原生 Sheet 呈现同一组操作，保证每项都能点开。
-private struct NowPlayingMoreActionsSheet: View {
-    @EnvironmentObject private var player: PlayerService
-    @EnvironmentObject private var account: AccountStore
-    @Environment(\.dismiss) private var dismiss
-    let track: Track
-    var showsLyricsAdjustment = true
-    var showsPlaybackControls = false
-    var onOpenDestination: ((Destination) -> Void)?
+/// 原生 UIKit 下拉菜单按钮：外观与上游 SwiftUI Menu 一致，但 UIAction 闭包
+/// 直接派发，绕开 iOS 26/27 全屏播放页里 SwiftUI Menu 项只播放动画不执行动作的问题。
+private struct NativeMoreMenuButton: UIViewRepresentable {
+    let elements: [UIMenuElement]
+    let tint: Color
+    @Environment(\.sizeCategory) private var sizeCategory
 
-    private var lyricsStatus: String {
-        let mode = LyricsSource.saved(for: player.currentTrack?.id ?? 0)
-        if mode == .automatic && player.lyricsSourceLoading { return "自动优选中…" }
-        guard let source = player.resolvedLyricsSource else { return "" }
-        let wordTimed = player.lyrics?.lines.contains { ($0.words?.count ?? 0) > 1 } == true
-        let format = player.lyrics?.isInstrumental == true ? "纯音乐" : (wordTimed ? "逐字歌词" : "逐行歌词")
-        return "当前：\(source.title) · \(format)"
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.showsMenuAsPrimaryAction = true
+        return button
     }
 
-    private var repeatTitle: String {
-        player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环")
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if showsPlaybackControls {
-                    Section("播放") {
-                        if player.isFMMode {
-                            Button { player.fmTrash() } label: {
-                                Label("不喜欢，换一首", systemImage: "trash")
-                            }
-                        } else {
-                            Toggle(isOn: Binding(get: { player.shuffleEnabled },
-                                                 set: { _ in player.toggleShuffle() })) {
-                                Label("随机播放", systemImage: "shuffle")
-                            }
-                            Button { player.cycleRepeatMode() } label: {
-                                Label(repeatTitle, systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
-                            }
-                        }
-                        Button {
-                            player.activePanel = player.activePanel == .queue ? nil : .queue
-                        } label: {
-                            Label("播放列表", systemImage: "list.bullet")
-                        }
-                        .disabled(player.isFMMode)
-                    }
-                }
-
-                Section("歌词来源") {
-                    ForEach(LyricsSource.allCases) { source in
-                        Button {
-                            Task { await player.selectLyricsSource(source) }
-                        } label: {
-                            Label(source.title, systemImage: player.lyricsSource == source ? "checkmark" : "quote.bubble")
-                        }
-                    }
-                    if !lyricsStatus.isEmpty {
-                        Text(lyricsStatus).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-
-                if showsLyricsAdjustment {
-                    Section("歌词时间微调") {
-                        Button { player.adjustLyricsTiming(by: -2) } label: {
-                            Label("延后 0.2 秒（歌词快了）", systemImage: "arrow.left")
-                        }
-                        Button { player.setLyricsTiming(steps: 0) } label: {
-                            Label("还原歌词时间", systemImage: "arrow.counterclockwise")
-                        }
-                        Button { player.adjustLyricsTiming(by: 2) } label: {
-                            Label("提前 0.2 秒（歌词慢了）", systemImage: "arrow.right")
-                        }
-                    }
-                    .disabled(player.lyrics?.isEmpty != false || player.currentTrack?.id != track.id)
-                }
-
-                Section("睡眠定时") {
-                    ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
-                        Button("\(minutes) 分钟") {
-                            player.sleepTimer.schedule(afterMinutes: minutes)
-                        }
-                    }
-                    Button {
-                        player.sleepTimer.scheduleAtEndOfCurrentTrack()
-                    } label: {
-                        Label("当前歌曲结束时停止", systemImage: "music.note")
-                    }
-                    if player.sleepTimer.state.isActive {
-                        Button("取消睡眠定时", role: .destructive) {
-                            player.sleepTimer.cancel()
-                        }
-                    }
-                }
-                .disabled(!player.hasCurrentTrack && !player.sleepTimer.state.isActive)
-
-                Section("歌曲操作") {
-                    if track.album.id != 0 {
-                        let album = track.album
-                        Button {
-                            openAfterDismiss(.album(album.id))
-                        } label: {
-                            Label("前往专辑：\(album.name)", systemImage: "music.note.list")
-                        }
-                    }
-                    ForEach(track.artists.filter { $0.id != 0 }) { artist in
-                        Button {
-                            openAfterDismiss(.artist(artist.id))
-                        } label: {
-                            Label("前往歌手：\(artist.name)", systemImage: "music.mic")
-                        }
-                    }
-                    if let url = track.musicShareURL {
-                        ShareLink(item: url) {
-                            Label("分享", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                    TrackDownloadActions(track: track, showsIcons: true)
-                    Button {
-                        Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
-                        ToastCenter.shared.show(String(localized: "链接已复制"))
-                    } label: {
-                        Label("复制链接", systemImage: "link")
-                    }
-                }
-            }
-            .navigationTitle("更多操作")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-    }
-
-    private func openAfterDismiss(_ destination: Destination) {
-        dismiss()
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
-            onOpenDestination?(destination)
-        }
+    func updateUIView(_ button: UIButton, context: Context) {
+        let symbolSize: CGFloat = sizeCategory == .large ? 22 : 20
+        let config = UIImage.SymbolConfiguration(pointSize: symbolSize, weight: .semibold)
+        button.setImage(UIImage(systemName: "ellipsis", withConfiguration: config), for: .normal)
+        button.tintColor = UIColor(tint)
+        button.menu = UIMenu(children: elements)
     }
 }
 #endif
