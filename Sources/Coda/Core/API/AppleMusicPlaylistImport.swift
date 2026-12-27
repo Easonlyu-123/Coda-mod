@@ -152,19 +152,57 @@ enum AppleMusicPlaylistParser {
     }
 }
 
+/// Minimal, pure description of how to like a matched song on its own
+/// platform. Kept outside the @MainActor importer so the mapping is testable
+/// without network access or actor isolation.
+struct AppleMusicFavoriteTarget: Sendable, Equatable {
+    let provider: MusicProvider
+    /// NetEase song ID; nil on other platforms.
+    let neteaseTrackID: Int?
+    /// Original provider song for QQ / KuGou / Qishui; nil on NetEase.
+    let providerSong: ProviderSong?
+}
+
+enum AppleMusicFavoriteMapping {
+    /// Names Coda / KuGou use for the account's liked-songs list.
+    static let likedListNames = ["我喜欢", "我的喜欢", "我喜欢的音乐", "喜欢的音乐"]
+
+    static func isLikedListName(_ name: String) -> Bool {
+        likedListNames.contains(name.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    static func target(provider: MusicProvider, track: Track,
+                       providerSong: ProviderSong?) -> AppleMusicFavoriteTarget? {
+        switch provider {
+        case .netease:
+            guard track.id > 0,
+                  track.platformSong == nil || track.platformSong?.source == .netease else { return nil }
+            return AppleMusicFavoriteTarget(provider: .netease, neteaseTrackID: track.id, providerSong: nil)
+        case .qq:
+            guard let song = providerSong, song.source == .qq,
+                  let mid = song.qqMid, !mid.isEmpty else { return nil }
+            return AppleMusicFavoriteTarget(provider: .qq, neteaseTrackID: nil, providerSong: song)
+        case .kugou:
+            guard let song = providerSong, song.source == .kugou else { return nil }
+            return AppleMusicFavoriteTarget(provider: .kugou, neteaseTrackID: nil, providerSong: song)
+        case .qishui:
+            guard let song = providerSong, song.source == .qishui,
+                  let ref = song.qishui, !ref.trackID.isEmpty else { return nil }
+            return AppleMusicFavoriteTarget(provider: .qishui, neteaseTrackID: nil, providerSong: song)
+        }
+    }
+}
+
 /// Imports an Apple Music playlist across every signed-in platform: parses
 /// the shared link, then searches each song on the preferred platform first
 /// and on the other logged-in platforms after it, with the same strict
-/// matcher the gray-track unlock uses. A server playlist can only hold one
-/// platform's tracks, so the songs found are saved as one local playlist
-/// named "Apple" instead — each song remembers the platform it came from
-/// (Track.platformSong) and playback resolves it through that platform.
-/// Searching goes through each platform's own saved account
-/// (UnblockSessionPool), so the active account, the current platform and
-/// playback are never touched.
+/// matcher the gray-track unlock uses. Matched songs are added to their own
+/// platform's 「我喜欢的音乐」 (favorites), so no separate local playlist is
+/// created and each song lands in the collection of the platform it came from.
+/// Every platform uses its own saved account (UnblockSessionPool), so the
+/// active account, the current platform and playback are never touched.
 @MainActor
 final class AppleMusicPlaylistImporter: ObservableObject {
-    static let playlistName = "Apple"
     private static let searchLimit = 10
 
     struct Outcome {
@@ -173,11 +211,20 @@ final class AppleMusicPlaylistImporter: ObservableObject {
         /// How many imported songs came from each platform.
         let countsByProvider: [MusicProvider: Int]
         let imported: Int
+        /// Songs successfully added to their platform's 「我喜欢的音乐」.
+        let favorited: Int
+        /// Human-readable reasons for songs that matched but could not be liked.
+        let favoriteFailures: [String]
         let missing: [AppleMusicPlaylistSong]
     }
 
     private struct MatchedSong {
         let track: Track
+        let provider: MusicProvider
+        let providerSong: ProviderSong?
+        var favoriteTarget: AppleMusicFavoriteTarget? {
+            AppleMusicFavoriteMapping.target(provider: provider, track: track, providerSong: providerSong)
+        }
     }
 
     func loggedInProviders() -> [MusicProvider] {
@@ -196,6 +243,7 @@ final class AppleMusicPlaylistImporter: ObservableObject {
         let providers = [preferredProvider] + loggedInProviders().filter { $0 != preferredProvider }
         var matched: [MatchedSong] = []
         var missing: [AppleMusicPlaylistSong] = []
+        var favoriteFailures: [String] = []
         var seenTrackIDs = Set<Int>()
         for (index, song) in playlist.songs.enumerated() {
             try Task.checkCancellation()
@@ -208,6 +256,15 @@ final class AppleMusicPlaylistImporter: ObservableObject {
             }
             if let found, seenTrackIDs.insert(found.track.id).inserted {
                 matched.append(found)
+                if let target = found.favoriteTarget {
+                    do {
+                        try await favorite(target)
+                    } catch {
+                        favoriteFailures.append("\(song.title)：\(error.localizedDescription)")
+                    }
+                } else {
+                    favoriteFailures.append("\(song.title)：该平台不支持自动收藏")
+                }
             } else {
                 missing.append(song)
             }
@@ -216,9 +273,45 @@ final class AppleMusicPlaylistImporter: ObservableObject {
         guard !matched.isEmpty else { throw AppleMusicPlaylistImportError.nothingMatched(playlist.songs.count) }
         let tracks = matched.map(\.track)
         let counts = Dictionary(grouping: tracks, by: { MusicProvider(rawValue: $0.platformSong?.source.rawValue ?? "netease") ?? .netease }).mapValues(\.count)
-        LocalPlaylistStore.shared.upsert(name: Self.playlistName, tracks: tracks)
+        let favorited = matched.count - favoriteFailures.count
+        // 让当前页面的「我喜欢的音乐」与红心状态立刻反映刚写入的收藏。
+        await AccountStore.shared.refreshLibrary(force: true)
+        NowPlayingManager.shared.refreshLikeState()
         return Outcome(playlistTitle: playlist.title, preferredProvider: preferredProvider,
-                       countsByProvider: counts, imported: matched.count, missing: missing)
+                       countsByProvider: counts, imported: matched.count,
+                       favorited: favorited, favoriteFailures: favoriteFailures, missing: missing)
+    }
+
+    /// Adds one matched song to the favorites list of the platform it came
+    /// from, using that platform's own saved account rather than the active one.
+    private func favorite(_ target: AppleMusicFavoriteTarget) async throws {
+        switch target.provider {
+        case .netease:
+            guard let id = target.neteaseTrackID, id > 0 else { return }
+            let client = UnblockSessionPool.shared.neteaseClient()
+            let data = try await client.eapi("/radio/like",
+                ["alg": "itembased", "trackId": String(id), "like": "true", "time": "3"])
+            struct CodeOnly: Decodable { let code: Int }
+            let result = try client.decoded(CodeOnly.self, from: data)
+            guard result.code == 200 else { throw ProviderRequestError.unknown("网易云返回 \(result.code)") }
+        case .qq:
+            guard let song = target.providerSong, let mid = song.qqMid else { return }
+            try await UnblockSessionPool.shared.qqAPI().like(songID: song.id, songmid: mid, liked: true)
+        case .kugou:
+            guard let song = target.providerSong else { return }
+            let api = UnblockSessionPool.shared.kugouAPI()
+            let lists = try await api.userPlaylists()
+            guard let liked = lists.first(where: { AppleMusicFavoriteMapping.isLikedListName($0.name) }) else {
+                throw ProviderRequestError.unknown("未找到酷狗「我喜欢」歌单")
+            }
+            try await api.addSongs(listID: liked.id, songs: [song])
+        case .qishui:
+            guard let song = target.providerSong, let trackID = song.qishui?.trackID else { return }
+            guard let api = UnblockSessionPool.shared.qishuiAPI() else {
+                throw ProviderRequestError.unknown("汽水音乐登录已失效")
+            }
+            try await api.setLiked(trackID: trackID, liked: true)
+        }
     }
 
     // MARK: - Matching
@@ -241,17 +334,17 @@ final class AppleMusicPlaylistImporter: ObservableObject {
                                      durationMS: $0.durationMS, payload: $0)
                 }
                 guard let best = pick(query, song: song, candidates: candidates) else { return nil }
-                return MatchedSong(track: best)
+                return MatchedSong(track: best, provider: .netease, providerSong: nil)
             case .qq:
                 let songs = try await UnblockSessionPool.shared.qqAPI().searchSongs(keyword: query.keyword, limit: Self.searchLimit)
-                return try await matchProviderSongs(song, query: query, songs: songs)
+                return try await matchProviderSongs(song, query: query, songs: songs, provider: .qq)
             case .kugou:
                 let songs = try await UnblockSessionPool.shared.kugouAPI().searchSongs(keyword: query.keyword, limit: Self.searchLimit)
-                return try await matchProviderSongs(song, query: query, songs: songs)
+                return try await matchProviderSongs(song, query: query, songs: songs, provider: .kugou)
             case .qishui:
                 guard let api = UnblockSessionPool.shared.qishuiAPI() else { return nil }
                 let page = try await api.search(keyword: query.keyword, type: .songs, limit: Self.searchLimit, offset: 0)
-                return try await matchProviderSongs(song, query: query, songs: page.songs)
+                return try await matchProviderSongs(song, query: query, songs: page.songs, provider: .qishui)
             }
         } catch {
             // A failed search counts as "not found", never as a fatal error.
@@ -260,14 +353,14 @@ final class AppleMusicPlaylistImporter: ObservableObject {
     }
 
     private func matchProviderSongs(_ song: AppleMusicPlaylistSong, query: UnblockQuery,
-                                    songs: [ProviderSong]) async throws -> MatchedSong? {
+                                    songs: [ProviderSong], provider: MusicProvider) async throws -> MatchedSong? {
         let candidates = songs.map {
             UnblockCandidate(title: $0.name, artist: $0.artists, album: $0.album,
                              durationMS: Int($0.duration * 1000), payload: $0)
         }
         guard let best = pick(query, song: song, candidates: candidates) else { return nil }
         guard let track = try PlatformMusicAPI.shared.tracks([best]).first else { return nil }
-        return MatchedSong(track: track)
+        return MatchedSong(track: track, provider: provider, providerSong: best)
     }
 
     /// Strict title + artist + duration match first. Only when the Apple page
