@@ -1030,8 +1030,7 @@ public struct IOSMainWindow: View {
             .tabBarMinimizeBehavior(.onScrollDown)
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
-                colorScheme: resolvedColorScheme,
-                selectedTab: $selectedTab
+                colorScheme: resolvedColorScheme
             ))
     }
 
@@ -1048,19 +1047,20 @@ public struct IOSMainWindow: View {
             } label: {
                 iosTabLabel("我的", systemImage: "person.crop.circle", isSelected: selectedTab == .library)
             }
-            // 搜索保持普通标签（不使用 .search role）：iOS 26 会给 .search role
-            // 始终套用独立的尾部圆球，展开态就无法与「推荐 / 我的」合成一整条
-            // Dock 栏。收起态右侧的搜索圆球由 bottomAccessory 在 .inline 时补上，
-            // 于是展开为三键合一、收起为左选中圆球 + 中间迷你条 + 右搜索圆球。
-            Tab("探索", systemImage: "magnifyingglass", value: .search) {
+            // `.search` role 让系统把搜索渲染为与左侧选中圆球同级的独立
+            // 液态玻璃圆球（位于 bottomAccessory 胶囊之外）：iOS 27 展开态
+            // 仍与「推荐 / 我的」合成一整条 Dock，向下滚动收起后才分离。
+            // 不加 `.tabViewSearchActivation(.searchTabSelection)`，否则
+            // 展开态也会被强制拆成 iOS 26 的独立圆球。
+            Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .search) {
                 tabStack(.search) {
                     SearchView(query: tabSearchQuery, usesSystemSearchBar: true)
                         .id(account.sessionRevision)
-                        .searchable(text: $tabSearchQuery, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
                 }
             }
         }
         .tint(Theme.accent)
+        .searchable(text: $tabSearchQuery, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
     }
 
     /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏对部分 SF Symbol
@@ -1185,16 +1185,12 @@ private struct NowPlayingLoginPresenter: ViewModifier {
 private struct MiniPlayerAccessoryModifier: ViewModifier {
     let transitionNamespace: Namespace.ID
     let colorScheme: ColorScheme
-    @Binding var selectedTab: IOSTab
 
     /// Always attached so the TabView keeps its identity: adding the
     /// accessory later would rebuild every tab on first playback.
     func body(content: Content) -> some View {
         content.tabViewBottomAccessory {
-            IOSMiniPlayerAccessory(
-                selectedTab: $selectedTab,
-                transitionNamespace: transitionNamespace
-            )
+            IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
                 .environment(\.colorScheme, colorScheme)
         }
     }
@@ -1203,33 +1199,14 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
 @available(iOS 26.0, *)
 private struct IOSMiniPlayerAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    @Environment(\.colorScheme) private var colorScheme
-    @Binding var selectedTab: IOSTab
     let transitionNamespace: Namespace.ID
 
     var body: some View {
-        let isInline = placement.map { $0 == .inline } ?? false
-        HStack(spacing: isInline ? 12 : 0) {
-            IOSMiniPlayerBar(presentation: presentation)
-                .nowPlayingTransitionSource(in: transitionNamespace)
-                .frame(maxWidth: .infinity)
-            if isInline {
-                // 独立玻璃搜索圆球：与迷你播放条留出明确间距，并自带圆形玻璃
-                // 表面，避免在收起态被融合进中间的播放条。
-                Button {
-                    selectedTab = .search
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular, in: Circle())
-                .accessibilityLabel("搜索")
-            }
-        }
+        // Only the mini player lives in the accessory. The trailing search orb
+        // is the system-owned pinned `.search` tab, which sits at the same
+        // level as the selected tab orb — outside this capsule.
+        IOSMiniPlayerBar(presentation: presentation)
+            .nowPlayingTransitionSource(in: transitionNamespace)
     }
 
     private var presentation: IOSMiniPlayerBar.Presentation {
