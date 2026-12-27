@@ -1486,6 +1486,8 @@ struct NowPlayingTrackMoreMenu: View {
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
     @State private var showsMorePopover = false
+    #else
+    @State private var showsMoreSheet = false
     #endif
 
     var body: some View {
@@ -1525,20 +1527,29 @@ struct NowPlayingTrackMoreMenu: View {
         .accessibilityLabel("更多操作")
         .accessibilityIdentifier(accessibilityID)
         #else
-        Menu {
-            menuContents
+        // iOS 26/27 的 SwiftUI Menu 在全屏播放页里存在命中测试异常：菜单能弹出、
+        // 各项按下去有动画却不执行动作。改用普通按钮打开原生 Sheet，保证每一
+        // 项都是真正可点的 SwiftUI Button。
+        Button {
+            showsMoreSheet = true
         } label: {
             moreButtonLabel
         }
-        .menuOrder(.fixed)
-        // 自定义 ButtonStyle 会渗透到 Menu 的每一项，导致 iOS 26/27 上
-        // 菜单行只有按压动画而不执行动作；用 .borderless 恢复菜单项原生
-        // 行为与系统按压反馈。
-        .buttonStyle(.borderless)
-        .tint(.white)
-        .preferredColorScheme(.dark)
+        .buttonStyle(.pressable)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
+        .sheet(isPresented: $showsMoreSheet) {
+            NowPlayingMoreActionsSheet(
+                track: track,
+                showsLyricsAdjustment: showsLyricsAdjustment,
+                showsPlaybackControls: showsPlaybackControls,
+                onOpenDestination: onOpenDestination
+            )
+            .environmentObject(player)
+            .environmentObject(account)
+            .preferredColorScheme(.dark)
+            .presentationDetents([.medium, .large])
+        }
         .accessibilityLabel("更多操作")
         .accessibilityIdentifier(accessibilityID)
         #endif
@@ -1751,6 +1762,154 @@ struct NowPlayingTrackMoreMenu: View {
 
 }
 
+
+#if os(iOS)
+/// iOS 26/27 下 SwiftUI Menu 在全屏播放页里的菜单项存在命中测试异常（能弹出、
+/// 按压有动画但不执行动作），改用原生 Sheet 呈现同一组操作，保证每项都能点开。
+private struct NowPlayingMoreActionsSheet: View {
+    @EnvironmentObject private var player: PlayerService
+    @EnvironmentObject private var account: AccountStore
+    @Environment(\.dismiss) private var dismiss
+    let track: Track
+    var showsLyricsAdjustment = true
+    var showsPlaybackControls = false
+    var onOpenDestination: ((Destination) -> Void)?
+
+    private var lyricsStatus: String {
+        let mode = LyricsSource.saved(for: player.currentTrack?.id ?? 0)
+        if mode == .automatic && player.lyricsSourceLoading { return "自动优选中…" }
+        guard let source = player.resolvedLyricsSource else { return "" }
+        let wordTimed = player.lyrics?.lines.contains { ($0.words?.count ?? 0) > 1 } == true
+        let format = player.lyrics?.isInstrumental == true ? "纯音乐" : (wordTimed ? "逐字歌词" : "逐行歌词")
+        return "当前：\(source.title) · \(format)"
+    }
+
+    private var repeatTitle: String {
+        player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if showsPlaybackControls {
+                    Section("播放") {
+                        if player.isFMMode {
+                            Button { player.fmTrash() } label: {
+                                Label("不喜欢，换一首", systemImage: "trash")
+                            }
+                        } else {
+                            Toggle(isOn: Binding(get: { player.shuffleEnabled },
+                                                 set: { _ in player.toggleShuffle() })) {
+                                Label("随机播放", systemImage: "shuffle")
+                            }
+                            Button { player.cycleRepeatMode() } label: {
+                                Label(repeatTitle, systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
+                            }
+                        }
+                        Button {
+                            player.activePanel = player.activePanel == .queue ? nil : .queue
+                        } label: {
+                            Label("播放列表", systemImage: "list.bullet")
+                        }
+                        .disabled(player.isFMMode)
+                    }
+                }
+
+                Section("歌词来源") {
+                    ForEach(LyricsSource.allCases) { source in
+                        Button {
+                            Task { await player.selectLyricsSource(source) }
+                        } label: {
+                            Label(source.title, systemImage: player.lyricsSource == source ? "checkmark" : "quote.bubble")
+                        }
+                    }
+                    if !lyricsStatus.isEmpty {
+                        Text(lyricsStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                if showsLyricsAdjustment {
+                    Section("歌词时间微调") {
+                        Button { player.adjustLyricsTiming(by: -2) } label: {
+                            Label("延后 0.2 秒（歌词快了）", systemImage: "arrow.left")
+                        }
+                        Button { player.setLyricsTiming(steps: 0) } label: {
+                            Label("还原歌词时间", systemImage: "arrow.counterclockwise")
+                        }
+                        Button { player.adjustLyricsTiming(by: 2) } label: {
+                            Label("提前 0.2 秒（歌词慢了）", systemImage: "arrow.right")
+                        }
+                    }
+                    .disabled(player.lyrics?.isEmpty != false || player.currentTrack?.id != track.id)
+                }
+
+                Section("睡眠定时") {
+                    ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
+                        Button("\(minutes) 分钟") {
+                            player.sleepTimer.schedule(afterMinutes: minutes)
+                        }
+                    }
+                    Button {
+                        player.sleepTimer.scheduleAtEndOfCurrentTrack()
+                    } label: {
+                        Label("当前歌曲结束时停止", systemImage: "music.note")
+                    }
+                    if player.sleepTimer.state.isActive {
+                        Button("取消睡眠定时", role: .destructive) {
+                            player.sleepTimer.cancel()
+                        }
+                    }
+                }
+                .disabled(!player.hasCurrentTrack && !player.sleepTimer.state.isActive)
+
+                Section("歌曲操作") {
+                    if track.album.id != 0 {
+                        let album = track.album
+                        Button {
+                            openAfterDismiss(.album(album.id))
+                        } label: {
+                            Label("前往专辑：\(album.name)", systemImage: "music.note.list")
+                        }
+                    }
+                    ForEach(track.artists.filter { $0.id != 0 }) { artist in
+                        Button {
+                            openAfterDismiss(.artist(artist.id))
+                        } label: {
+                            Label("前往歌手：\(artist.name)", systemImage: "music.mic")
+                        }
+                    }
+                    if let url = track.musicShareURL {
+                        ShareLink(item: url) {
+                            Label("分享", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    TrackDownloadActions(track: track, showsIcons: true)
+                    Button {
+                        Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
+                        ToastCenter.shared.show(String(localized: "链接已复制"))
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                }
+            }
+            .navigationTitle("更多操作")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func openAfterDismiss(_ destination: Destination) {
+        dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            onOpenDestination?(destination)
+        }
+    }
+}
+#endif
 
 #if os(macOS)
 private struct LyricsMoreMenuRowStyle: ButtonStyle {

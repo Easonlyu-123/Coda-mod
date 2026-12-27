@@ -1048,11 +1048,10 @@ public struct IOSMainWindow: View {
             } label: {
                 iosTabLabel("我的", systemImage: "person.crop.circle", isSelected: selectedTab == .library)
             }
-            // iOS 26/27 中，`.search` role 需要配合 TabView 上的 `.searchable`
-            // 才会被系统作为 pinned tab 固定为最右侧独立液态玻璃圆球（展开与收起
-            // 都独立）；`.tabViewSearchActivation(.searchTabSelection)` 保证在
-            // iOS 27 上同样保持独立圆球形态。
-            Tab(value: .search, role: .search) {
+            // iOS 26/27：`.search` role 让收起态搜索保留为最右圆球；配合
+            // TabView 的 `.searchable` 使点开搜索后出现系统搜索框（与 Apple
+            // Music 一致），而展开态三个标签仍合在同一条液态玻璃 Dock 中。
+            Tab("探索", systemImage: "magnifyingglass", value: .search, role: .search) {
                 tabStack(.search) {
                     SearchView(query: tabSearchQuery, usesSystemSearchBar: true)
                         .id(account.sessionRevision)
@@ -1061,7 +1060,6 @@ public struct IOSMainWindow: View {
         }
         .tint(Theme.accent)
         .searchable(text: $tabSearchQuery, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
-        .tabViewSearchActivation(.searchTabSelection)
     }
 
     /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏对部分 SF Symbol
