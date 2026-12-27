@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 #if os(iOS)
 enum IPadChrome {
@@ -813,7 +816,9 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
+    @State private var lastNonSearchTab: IOSTab = .home
     @State private var tabSearchQuery = ""
+    @State private var tabSearchPresented = false
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
@@ -1060,7 +1065,34 @@ public struct IOSMainWindow: View {
             }
         }
         .tint(Theme.accent)
-        .searchable(text: $tabSearchQuery, prompt: Text("搜索歌曲、歌手、专辑、歌单"))
+        // 绑定 isPresented：SwiftUI 在呈现搜索界面时会主动聚焦搜索框，
+        // 点搜索圆球后键盘自动弹出；取消搜索时回到进入搜索前的标签页。
+        .searchable(
+            text: $tabSearchQuery,
+            isPresented: $tabSearchPresented,
+            prompt: Text("搜索歌曲、歌手、专辑、歌单")
+        )
+        .onChange(of: selectedTab) { newValue in
+            if newValue == .search {
+                tabSearchPresented = true
+            } else {
+                lastNonSearchTab = newValue
+                tabSearchPresented = false
+            }
+        }
+        .onChange(of: tabSearchPresented) { presented in
+            if presented {
+                // 等系统搜索框动画到位后确保它成为第一响应者（键盘兜底）。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    UIApplication.shared.sendAction(
+                        #selector(UIResponder.becomeFirstResponder),
+                        to: nil, from: nil, for: nil
+                    )
+                }
+            } else if selectedTab == .search {
+                selectedTab = lastNonSearchTab
+            }
+        }
     }
 
     /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏对部分 SF Symbol
