@@ -86,7 +86,7 @@ struct AppleMusicPlaylistParserTests {
                       trackID: String? = nil) -> ProviderSong {
         ProviderSong(id: 99, name: "Song", artists: "Artist", album: "Album",
                      coverURL: nil, duration: 180, source: source,
-                     qqMid: mid, qishui: trackID.map(QishuiTrackReference.init(trackID:)))
+                     qqMid: mid, qishui: trackID.map { QishuiTrackReference(trackID: $0) })
     }
 
     @Test func favoriteTargetUsesNeteaseTrackID() throws {
