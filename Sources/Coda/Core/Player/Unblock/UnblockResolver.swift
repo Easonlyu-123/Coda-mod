@@ -2,10 +2,10 @@ import Foundation
 import os.log
 
 /// Finds a full-length stream for a track its own platform will not play:
-/// pyncmd and the LX Music services first, then the other platforms
-/// (signed-in ones first), with
-/// Qishui last. Lookups run in parallel, but the earliest source in that
-/// order that succeeds always wins, so the result does not depend on timing.
+/// the LX Music parsing services first, then the pyncmd mirror and the other
+/// platforms (signed-in ones first), with Qishui last. Sources are tried
+/// strictly in that order, and a URL the CDN rejects is skipped, so a
+/// playback error is reported only after every source has been tried.
 enum UnblockResolver {
     enum Purpose {
         case playback
@@ -20,13 +20,15 @@ enum UnblockResolver {
     }
 
     static let sourceTimeout: TimeInterval = 8
-    static let totalTimeout: TimeInterval = 15
+    /// The LX Music parsing services can be slower than the platform APIs.
+    static let lxMusicTimeout: TimeInterval = 12
+    static let totalTimeout: TimeInterval = 60
     /// Qishui runs after the others and needs time to fetch and decrypt.
     static let qishuiTimeout: TimeInterval = 20
 
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
     private static let parallelSources: [any UnblockSource] = [
-        PyncmdUnblockSource(), LXMusicUnblockSource(), NeteaseUnblockSource(), QQUnblockSource(), KugouUnblockSource(),
+        LXMusicUnblockSource(), PyncmdUnblockSource(), NeteaseUnblockSource(), QQUnblockSource(), KugouUnblockSource(),
     ]
     private static let lastSource: any UnblockSource = QishuiUnblockSource()
 
@@ -79,46 +81,46 @@ enum UnblockResolver {
         return sources.filter { $0.id.isMirror } + signedIn + anonymous
     }
 
-    private enum State { case pending, failed, found(UnblockStream) }
-    private enum Event { case finished(Int, UnblockStream?), deadline }
-
+    /// Try sources strictly in priority order. Unlike a parallel race, a
+    /// slow or temporarily failing LX Music service is never preempted by a
+    /// lower-priority source, and a URL the CDN rejects is skipped before
+    /// the playback engine ever sees it.
     private static func race(
         _ sources: [any UnblockSource],
         query: UnblockQuery,
         quality: AudioQuality
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
-        await withTaskGroup(of: Event.self) { group in
-            for (index, source) in sources.enumerated() {
-                group.addTask {
-                    .finished(index, await attempt(source, query: query, quality: quality, timeout: sourceTimeout))
-                }
+        var failed = Set<AudioSourceID>()
+        let deadline = Date().addingTimeInterval(totalTimeout)
+        for source in sources {
+            guard !Task.isCancelled, Date() < deadline else { break }
+            let timeout = source.id == .lxMusic ? lxMusicTimeout : sourceTimeout
+            guard let stream = await attempt(source, query: query, quality: quality, timeout: timeout),
+                  await isPlayable(stream.url) else {
+                failed.insert(source.id)
+                continue
             }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(totalTimeout * 1_000_000_000))
-                return .deadline
-            }
-            defer { group.cancelAll() }
+            return (ResolvedAudioSource(id: source.id, url: stream.url, quality: stream.quality,
+                                        bitrate: stream.bitrate, title: stream.title), failed)
+        }
+        return (nil, failed)
+    }
 
-            var states = Array(repeating: State.pending, count: sources.count)
-            var failed = Set<AudioSourceID>()
-            for await event in group {
-                guard case .finished(let index, let stream) = event else { break }
-                if let stream { states[index] = .found(stream) } else {
-                    states[index] = .failed
-                    failed.insert(sources[index].id)
-                }
-                // The first source in order decides once everything before it failed.
-                for (position, state) in states.enumerated() {
-                    if case .found(let stream) = state {
-                        return (ResolvedAudioSource(id: sources[position].id, url: stream.url,
-                                                    quality: stream.quality, bitrate: stream.bitrate,
-                                                    title: stream.title), failed)
-                    }
-                    if case .pending = state { break }
-                }
-                if !states.contains(where: { if case .pending = $0 { return true }; return false }) { break }
-            }
-            return (nil, failed)
+    /// A HEAD probe filters out dead or forbidden CDN links without pulling
+    /// the audio body. 405/501 and transport errors are left to the playback
+    /// engine's own fallback, so a CDN that dislikes HEAD is not discarded.
+    private static func isPlayable(_ url: URL) async -> Bool {
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 6
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return false }
+            if http.statusCode == 405 || http.statusCode == 501 { return true }
+            return (200..<300).contains(http.statusCode)
+        } catch {
+            return true
         }
     }
 
@@ -165,11 +167,13 @@ enum UnblockResolver {
     }
 }
 
-/// Remembers, for a while, that a source has no copy of a song, so skipping
-/// back and forth does not search every platform again.
+/// Remembers, for a short while, that a platform has no copy of a song, so
+/// skipping back and forth does not search every platform again. The LX Music
+/// and pyncmd mirrors are never remembered: their misses are usually transient
+/// rate limits or timeouts, and they must stay first in line on every try.
 actor UnblockFailureMemory {
     static let shared = UnblockFailureMemory()
-    static let lifetime: TimeInterval = 10 * 60
+    static let lifetime: TimeInterval = 60
 
     private struct Key: Hashable {
         let source: AudioSourceID
@@ -187,6 +191,7 @@ actor UnblockFailureMemory {
     }
 
     func rememberMiss(_ source: AudioSourceID, _ query: UnblockQuery) {
+        guard source != .lxMusic, source != .pyncmd else { return }
         let now = Date()
         if misses.count > 500 { misses = misses.filter { $0.value > now } }
         misses[Key(source: source, query: query)] = now.addingTimeInterval(Self.lifetime)
