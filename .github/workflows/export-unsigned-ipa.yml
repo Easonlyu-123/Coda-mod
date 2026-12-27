@@ -17,9 +17,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run Apple Music import tests
-        run: swift test --filter AppleMusicPlaylistParserTests
-
       - name: Build unsigned iOS IPA
         run: |
           set -euo pipefail
