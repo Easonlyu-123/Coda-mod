@@ -339,6 +339,26 @@ struct VoiceSearchSiriPanel: View {
 
 /// 新版 Siri 风格的红绿渐变声波：幅度由麦克风实时 RMS 电平驱动。
 private struct SiriWaveformView: View {
+    private struct Ribbon {
+        let colors: [Color]
+        let speed: Double
+        let phase: Double
+        let width: CGFloat
+        let scale: CGFloat
+        let offset: CGFloat
+    }
+
+    private static let ribbons: [Ribbon] = [
+        Ribbon(colors: [Color(red: 1.0, green: 0.22, blue: 0.30), .orange, .red],
+               speed: 3.4, phase: 0.0, width: 5.5, scale: 1.00, offset: -3),
+        Ribbon(colors: [.red, .orange, Color(red: 1.0, green: 0.74, blue: 0.20)],
+               speed: 2.6, phase: 1.3, width: 4.0, scale: 0.76, offset: 2),
+        Ribbon(colors: [Color(red: 0.18, green: 0.92, blue: 0.45), .mint, Color(red: 0.08, green: 0.80, blue: 0.70)],
+               speed: 3.0, phase: 2.1, width: 5.5, scale: 1.00, offset: 3),
+        Ribbon(colors: [.green, Color(red: 0.55, green: 1.0, blue: 0.38), .mint],
+               speed: 2.2, phase: 3.5, width: 4.0, scale: 0.70, offset: -2)
+    ]
+
     let audioLevel: CGFloat
     let isListening: Bool
 
@@ -346,41 +366,38 @@ private struct SiriWaveformView: View {
         TimelineView(.animation) { timeline in
             Canvas { context, size in
                 let time = timeline.date.timeIntervalSinceReferenceDate
-                let energy = isListening ? 0.22 + audioLevel * 0.78 : 0.08
-                let amplitude = (isListening ? 7 : 3) + energy * min(size.height * 0.42, 22)
+                let energyBase: CGFloat = isListening ? 0.22 : 0.08
+                let energy = energyBase + (isListening ? audioLevel * 0.78 : 0)
+                let amplitudeBase: CGFloat = isListening ? 7 : 3
+                let amplitude = amplitudeBase + energy * min(size.height * 0.42, 22)
                 let midY = size.height / 2
-                let ribbons: [(
-                    colors: [Color], speed: Double, phase: Double,
-                    width: CGFloat, scale: CGFloat, offset: CGFloat
-                )] = [
-                    ([Color(red: 1.0, green: 0.22, blue: 0.30), .orange, .red], 3.4, 0.0, 5.5, 1.00, -3),
-                    ([.red, .orange, Color(red: 1.0, green: 0.74, blue: 0.20)], 2.6, 1.3, 4.0, 0.76, 2),
-                    ([Color(red: 0.18, green: 0.92, blue: 0.45), .mint, Color(red: 0.08, green: 0.80, blue: 0.70)], 3.0, 2.1, 5.5, 1.00, 3),
-                    ([.green, Color(red: 0.55, green: 1.0, blue: 0.38), .mint], 2.2, 3.5, 4.0, 0.70, -2)
-                ]
-                for ribbon in ribbons {
+                let steps = 48
+                for ribbon in Self.ribbons {
                     var path = Path()
-                    let steps = 48
                     for step in 0...steps {
                         let x = size.width * CGFloat(step) / CGFloat(steps)
                         let normalized = (x / size.width - 0.5) * 2
-                        let envelope = pow(max(0, 1 - normalized * normalized), 1.3)
-                        let wave = sin(Double(normalized) * 5.0 + time * ribbon.speed + ribbon.phase)
-                        let y = midY + ribbon.offset
-                            + CGFloat(wave) * amplitude * ribbon.scale * envelope
+                        let bell = max(0, 1 - normalized * normalized)
+                        let envelope = pow(bell, 1.3)
+                        let angle = Double(normalized) * 5.0 + time * ribbon.speed + ribbon.phase
+                        let wave = CGFloat(sin(angle)) * amplitude
+                        let displacement = wave * ribbon.scale * envelope
+                        let y = midY + ribbon.offset + displacement
                         if step == 0 {
                             path.move(to: CGPoint(x: x, y: y))
                         } else {
                             path.addLine(to: CGPoint(x: x, y: y))
                         }
                     }
+                    let gradient = Gradient(colors: ribbon.colors)
+                    let shading = GraphicsContext.Shading.linearGradient(
+                        gradient,
+                        startPoint: CGPoint(x: 0, y: 0),
+                        endPoint: CGPoint(x: size.width, y: 0)
+                    )
                     context.stroke(
                         path,
-                        with: .linearGradient(
-                            Gradient(colors: ribbon.colors),
-                            startPoint: CGPoint(x: 0, y: 0),
-                            endPoint: CGPoint(x: size.width, y: 0)
-                        ),
+                        with: shading,
                         lineWidth: ribbon.width,
                         lineCap: .round
                     )
