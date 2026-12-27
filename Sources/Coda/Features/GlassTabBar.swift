@@ -6,10 +6,12 @@ enum IOSTab: Hashable {
 
 extension IOSTab {
     /// Bottom navigation order shared by iPhone and compact windows.
+    /// Search stays trailing so the minimized iOS 26 tab bar keeps it as the
+    /// right-hand Liquid Glass orb, matching Apple Music.
     static let barItems: [GlassTabBar.Item] = [
         .init(tab: .home, title: "推荐", icon: "house"),
-        .init(tab: .search, title: "探索", icon: "magnifyingglass"),
         .init(tab: .library, title: "我的", icon: "person.crop.circle"),
+        .init(tab: .search, title: "探索", icon: "magnifyingglass"),
     ]
 }
 
@@ -169,9 +171,11 @@ struct LegacyTabSurface: ViewModifier {
 /// Renders mini-player content inside either a system-owned tab accessory or
 /// the material-backed compatibility overlay used before iOS 26.
 ///
-/// Do not add a background for `bottomAccessory` or `inlineAccessory`: the
-/// tab view owns their Liquid Glass surface and adding another material creates
-/// a visibly nested card.
+/// On iOS 26 the tab view owns the Liquid Glass surface: when the tab bar
+/// minimizes on scroll down, this accessory animates inline between the
+/// selected tab orb on the left and the Search orb on the right, just like
+/// Apple Music. Do not add a background for `bottomAccessory` or
+/// `inlineAccessory`: adding another material creates a visibly nested card.
 struct IOSMiniPlayerBar: View {
     enum Presentation {
         case bottomAccessory
@@ -184,6 +188,7 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
+    @Environment(\.colorScheme) private var colorScheme
     let presentation: Presentation
 
     var body: some View {
@@ -222,6 +227,15 @@ struct IOSMiniPlayerBar: View {
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: controlIconSize, width: controlSize, tint: PlayerControlAppearance.barTint,
                                   height: controlSize, action: player.togglePlayPause)
+                .background {
+                    // A soft circular highlight keeps the play button legible
+                    // inside the inline Liquid Glass row without nesting a card.
+                    if presentation == .inlineAccessory {
+                        Circle()
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                            .frame(width: controlSize, height: controlSize)
+                    }
+                }
 
             if !presentation.isInline {
                 PlayerTransportButton(icon: "forward.fill", label: "下一首", size: controlIconSize,
@@ -242,6 +256,10 @@ struct IOSMiniPlayerBar: View {
                     height: artworkSize
                 )
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                }
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
 
             VStack(alignment: .leading, spacing: 1) {
