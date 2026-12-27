@@ -11,6 +11,7 @@ final class VoiceSearchController: ObservableObject {
     @Published private(set) var isListening = false
     @Published private(set) var transcript = ""
     @Published private(set) var statusMessage = ""
+    @Published private(set) var audioLevel: CGFloat = 0
 
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
     private let audioEngine = AVAudioEngine()
@@ -74,6 +75,7 @@ final class VoiceSearchController: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         isListening = false
         isPanelVisible = false
+        audioLevel = 0
 
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let handler = onFinish
@@ -95,8 +97,14 @@ final class VoiceSearchController: ObservableObject {
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 request.append(buffer)
+                guard let self else { return }
+                let level = Self.rmsLevel(buffer)
+                Task { @MainActor in
+                    // 快起慢落，让波形跟真实人声起伏而不是匀速摆动。
+                    self.audioLevel = min(1, max(level, self.audioLevel * 0.78))
+                }
             }
             audioEngine.prepare()
             try audioEngine.start()
@@ -121,6 +129,20 @@ final class VoiceSearchController: ObservableObject {
             statusMessage = "无法启动麦克风，请检查权限"
             stop(commit: false)
         }
+    }
+
+    /// 计算麦克风缓冲区的 RMS 电平并归一化到 0...1，用于驱动 Siri 波形。
+    private static func rmsLevel(_ buffer: AVAudioPCMBuffer) -> CGFloat {
+        guard let channelData = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
+        let count = Int(buffer.frameLength)
+        let samples = channelData[0]
+        var sum: Float = 0
+        for i in 0..<count {
+            let sample = samples[i]
+            sum += sample * sample
+        }
+        let rms = sqrt(sum / Float(count))
+        return CGFloat(min(1, max(0, (rms - 0.004) * 9)))
     }
 }
 
@@ -213,7 +235,7 @@ struct VoiceSearchLongPressInjector: UIViewRepresentable {
     }
 }
 
-/// 从灵动岛位置展开的新版 Siri 风格面板：上半黑色、下半液态玻璃，自然衔接。
+/// 从灵动岛原位膨胀出的新 Siri 胶囊球：顶部与灵动岛齐平，上黑下液态玻璃，红绿声波随人声起伏。
 struct VoiceSearchSiriPanel: View {
     @ObservedObject var controller: VoiceSearchController
     let isPresented: Bool
@@ -221,119 +243,150 @@ struct VoiceSearchSiriPanel: View {
 
     var body: some View {
         GeometryReader { geo in
-            let panelWidth = min(geo.size.width - 28, 460)
-            let panelHeight = min(panelWidth * 0.84, 420)
-            ZStack {
+            let panelWidth = min(geo.size.width - 24, 460)
+            let panelHeight = min(panelWidth * 0.62, 276)
+            // 灵动岛顶部约在安全区上方 48pt 处；面板从这里向下、向两侧膨胀。
+            let islandTop = max(8, geo.safeAreaInsets.top - 48)
+
+            ZStack(alignment: .top) {
                 if isPresented {
-                    Color.black.opacity(0.24)
+                    Color.black.opacity(0.16)
                         .ignoresSafeArea()
                         .onTapGesture(perform: onCancel)
                         .transition(.opacity)
                 }
-                // 面板常驻并通过 scaleEffect/opacity 从灵动岛展开，保证收起也有动画。
-                VStack(spacing: 0) {
-                    // 灵动岛正下方，收缩态向上收进灵动岛位置再展开。
-                    Color.clear.frame(height: geo.safeAreaInsets.top + 52)
-                    panel(width: panelWidth, height: panelHeight)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                siriOrb(width: panelWidth, height: panelHeight, top: islandTop)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(.spring(response: 0.42, dampingFraction: 0.78), value: isPresented)
         }
         .allowsHitTesting(isPresented)
     }
 
     @ViewBuilder
-    private func panel(width: CGFloat, height: CGFloat) -> some View {
+    private func siriOrb(width: CGFloat, height: CGFloat, top: CGFloat) -> some View {
         let expanded = isPresented
-        let scale: CGFloat = expanded ? 1 : 0.24
-        let offsetY: CGFloat = expanded ? 0 : -41
-
-        glassBackdrop(width: width, height: height)
+        // 折叠时收回到灵动岛的宽高（约 125×37），顶部保持不动。
+        let scaleX: CGFloat = expanded ? 1 : 125 / width
+        let scaleY: CGFloat = expanded ? 1 : 37 / height
+        orbContent(width: width, height: height)
             .frame(width: width, height: height)
-            .scaleEffect(scale, anchor: .top)
-            .offset(y: offsetY)
-            .opacity(expanded ? 1 : 0)
-            .animation(.spring(response: 0.42, dampingFraction: 0.78), value: expanded)
+            .scaleEffect(x: scaleX, y: scaleY, anchor: .top)
+            .opacity(expanded ? 1 : 0.001)
+            .offset(y: top)
+            .animation(.spring(response: 0.46, dampingFraction: 0.78), value: expanded)
     }
 
     @ViewBuilder
-    private func glassBackdrop(width: CGFloat, height: CGFloat) -> some View {
-        let base = RoundedRectangle(cornerRadius: 42, style: .continuous)
-            .fill(Color.black.opacity(0.18))
+    private func orbContent(width: CGFloat, height: CGFloat) -> some View {
+        let shape = Capsule(style: .continuous)
+        liquidGlassShape(shape)
             .overlay {
+                // 黑色只覆盖上半部分并平滑淡出，下半部分保留完整的液态玻璃折射与高光。
                 LinearGradient(
-                    colors: [
-                        Color.black,
-                        Color.black.opacity(0.98),
-                        Color.black.opacity(0.55),
-                        Color.black.opacity(0.0)
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.28),
+                        .init(color: Color.black.opacity(0.82), location: 0.42),
+                        .init(color: Color.black.opacity(0.0), location: 0.62)
                     ],
                     startPoint: .top,
-                    endPoint: .init(x: 0.5, y: 0.62)
+                    endPoint: .bottom
                 )
+                .allowsHitTesting(false)
             }
             .overlay {
-                VStack(spacing: 14) {
-                    HStack(spacing: 6) {
-                        ForEach(0..<5, id: \.self) { index in
-                            VoiceWaveBar(isListening: controller.isListening, index: index)
-                        }
-                    }
-                    .frame(height: 32)
-                    .padding(.top, 28)
+                VStack(spacing: 0) {
+                    Spacer(minLength: height * 0.10)
+                    SiriWaveformView(
+                        audioLevel: controller.audioLevel,
+                        isListening: controller.isListening
+                    )
+                    .frame(width: width * 0.72, height: 54)
+                    Spacer(minLength: height * 0.04)
 
                     Text(controller.transcript.isEmpty ? controller.statusMessage : controller.transcript)
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
-                        .lineLimit(4)
-                        .padding(.horizontal, 24)
-                        .padding(.top, height * 0.16)
-
+                        .lineLimit(3)
+                        .padding(.horizontal, width * 0.14)
+                        .shadow(color: .black.opacity(0.55), radius: 6, y: 1)
                     Spacer(minLength: 0)
-
-                    Text("松手后搜索并播放")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.72))
-                        .padding(.bottom, 26)
                 }
                 .frame(width: width, height: height)
+                .allowsHitTesting(false)
             }
+            .frame(width: width, height: height)
+            .clipShape(shape)
+    }
+
+    /// 底层是真正的 iOS 26 液态玻璃，不用整片磨砂材质，也不把黑色铺满整个球。
+    @ViewBuilder
+    private func liquidGlassShape(_ shape: Capsule) -> some View {
+        let base = shape.fill(Color.white.opacity(0.05))
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            base.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 42, style: .continuous))
+            base.glassEffect(.regular, in: shape)
         } else {
-            base.clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+            base.background(.ultraThinMaterial).clipShape(shape)
         }
         #else
-        base.clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+        base.background(.ultraThinMaterial).clipShape(shape)
         #endif
     }
 }
 
-private struct VoiceWaveBar: View {
+/// 新版 Siri 风格的红绿渐变声波：幅度由麦克风实时 RMS 电平驱动。
+private struct SiriWaveformView: View {
+    let audioLevel: CGFloat
     let isListening: Bool
-    let index: Int
-    @State private var phase = false
 
     var body: some View {
-        Capsule()
-            .fill(Color.white.opacity(isListening ? 0.92 : 0.45))
-            .frame(width: 4, height: height)
-            .animation(
-                isListening
-                    ? .easeInOut(duration: 0.42).repeatForever(autoreverses: true).delay(Double(index) * 0.09)
-                    : .default,
-                value: phase
-            )
-            .onAppear { phase = true }
-    }
-
-    private var height: CGFloat {
-        guard isListening else { return 10 }
-        return phase ? 16 + CGFloat((index * 5) % 14) : 8 + CGFloat((index * 3) % 10)
+        TimelineView(.animation) { timeline in
+            Canvas { context, size in
+                let time = timeline.date.timeIntervalSinceReferenceDate
+                let energy = isListening ? 0.22 + audioLevel * 0.78 : 0.08
+                let amplitude = (isListening ? 7 : 3) + energy * min(size.height * 0.42, 22)
+                let midY = size.height / 2
+                let ribbons: [(
+                    colors: [Color], speed: Double, phase: Double,
+                    width: CGFloat, scale: CGFloat, offset: CGFloat
+                )] = [
+                    ([Color(red: 1.0, green: 0.22, blue: 0.30), .orange, .red], 3.4, 0.0, 5.5, 1.00, -3),
+                    ([.red, .orange, Color(red: 1.0, green: 0.74, blue: 0.20)], 2.6, 1.3, 4.0, 0.76, 2),
+                    ([Color(red: 0.18, green: 0.92, blue: 0.45), .mint, Color(red: 0.08, green: 0.80, blue: 0.70)], 3.0, 2.1, 5.5, 1.00, 3),
+                    ([.green, Color(red: 0.55, green: 1.0, blue: 0.38), .mint], 2.2, 3.5, 4.0, 0.70, -2)
+                ]
+                for ribbon in ribbons {
+                    var path = Path()
+                    let steps = 48
+                    for step in 0...steps {
+                        let x = size.width * CGFloat(step) / CGFloat(steps)
+                        let normalized = (x / size.width - 0.5) * 2
+                        let envelope = pow(max(0, 1 - normalized * normalized), 1.3)
+                        let y = midY + ribbon.offset
+                            + sin(normalized * 5.0 + time * ribbon.speed + ribbon.phase)
+                            * amplitude * ribbon.scale * envelope
+                        if step == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                    context.stroke(
+                        path,
+                        with: .linearGradient(
+                            Gradient(colors: ribbon.colors),
+                            startPoint: CGPoint(x: 0, y: 0),
+                            endPoint: CGPoint(x: size.width, y: 0)
+                        ),
+                        lineWidth: ribbon.width,
+                        lineCap: .round
+                    )
+                }
+            }
+        }
     }
 }
 #endif
