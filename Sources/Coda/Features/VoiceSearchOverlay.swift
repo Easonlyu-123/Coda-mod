@@ -337,73 +337,49 @@ struct VoiceSearchSiriPanel: View {
     }
 }
 
-/// 新版 Siri 风格的红绿渐变声波：幅度由麦克风实时 RMS 电平驱动。
+/// 新版 Siri 风格的红绿渐变声波：幅度由麦克风实时 RMS 电平驱动，30fps 平滑起伏。
 private struct SiriWaveformView: View {
-    private struct Ribbon {
-        let colors: [Color]
-        let speed: Double
-        let phase: Double
-        let width: CGFloat
-        let scale: CGFloat
-        let offset: CGFloat
-    }
-
-    private static let ribbons: [Ribbon] = [
-        Ribbon(colors: [Color(red: 1.0, green: 0.22, blue: 0.30), .orange, .red],
-               speed: 3.4, phase: 0.0, width: 5.5, scale: 1.00, offset: -3),
-        Ribbon(colors: [.red, .orange, Color(red: 1.0, green: 0.74, blue: 0.20)],
-               speed: 2.6, phase: 1.3, width: 4.0, scale: 0.76, offset: 2),
-        Ribbon(colors: [Color(red: 0.18, green: 0.92, blue: 0.45), .mint, Color(red: 0.08, green: 0.80, blue: 0.70)],
-               speed: 3.0, phase: 2.1, width: 5.5, scale: 1.00, offset: 3),
-        Ribbon(colors: [.green, Color(red: 0.55, green: 1.0, blue: 0.38), .mint],
-               speed: 2.2, phase: 3.5, width: 4.0, scale: 0.70, offset: -2)
-    ]
-
     let audioLevel: CGFloat
     let isListening: Bool
+    private let barCount = 21
 
     var body: some View {
-        TimelineView(.animation) { timeline in
-            Canvas { context, size in
-                let time = timeline.date.timeIntervalSinceReferenceDate
-                let energyBase: CGFloat = isListening ? 0.22 : 0.08
-                let energy = energyBase + (isListening ? audioLevel * 0.78 : 0)
-                let amplitudeBase: CGFloat = isListening ? 7 : 3
-                let amplitude = amplitudeBase + energy * min(size.height * 0.42, 22)
-                let midY = size.height / 2
-                let steps = 48
-                for ribbon in Self.ribbons {
-                    var path = Path()
-                    for step in 0...steps {
-                        let x = size.width * CGFloat(step) / CGFloat(steps)
-                        let normalized = (x / size.width - 0.5) * 2
-                        let bell = max(0, 1 - normalized * normalized)
-                        let envelope = pow(bell, 1.3)
-                        let angle = Double(normalized) * 5.0 + time * ribbon.speed + ribbon.phase
-                        let wave = CGFloat(sin(angle)) * amplitude
-                        let displacement = wave * ribbon.scale * envelope
-                        let y = midY + ribbon.offset + displacement
-                        if step == 0 {
-                            path.move(to: CGPoint(x: x, y: y))
-                        } else {
-                            path.addLine(to: CGPoint(x: x, y: y))
-                        }
-                    }
-                    let gradient = Gradient(colors: ribbon.colors)
-                    let shading = GraphicsContext.Shading.linearGradient(
-                        gradient,
-                        startPoint: CGPoint(x: 0, y: 0),
-                        endPoint: CGPoint(x: size.width, y: 0)
-                    )
-                    context.stroke(
-                        path,
-                        with: shading,
-                        lineWidth: ribbon.width,
-                        lineCap: .round
-                    )
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(0..<barCount, id: \.self) { index in
+                    Capsule()
+                        .fill(barColor(index))
+                        .frame(width: 4, height: barHeight(index, phase: phase))
                 }
             }
+            .frame(height: 54)
         }
+    }
+
+    private func barHeight(_ index: Int, phase: Double) -> CGFloat {
+        let position = CGFloat(index) / CGFloat(barCount - 1)
+        let envelope = sin(position * CGFloat.pi)
+        let angle = Double(position) * 6.5 + phase * 4.0
+        let wave = (sin(angle) + 1) * 0.5
+        let energyBase: CGFloat = isListening ? 0.22 : 0.08
+        let energy = energyBase + (isListening ? audioLevel * 0.78 : 0)
+        let wobble = 0.45 + 0.55 * CGFloat(wave)
+        let amplitude = 38 * energy
+        let peak = 6 + amplitude * wobble
+        let height = 6 + peak * envelope
+        return height
+    }
+
+    /// 左红 → 中橙黄 → 右绿，接近新版 Siri 的红绿声波配色。
+    private func barColor(_ index: Int) -> Color {
+        let t = CGFloat(index) / CGFloat(barCount - 1)
+        if t <= 0.5 {
+            let k = t * 2
+            return Color(red: 1.0, green: 0.24 + 0.56 * k, blue: 0.30 - 0.12 * k)
+        }
+        let k = (t - 0.5) * 2
+        return Color(red: 1.0 - 0.78 * k, green: 0.80 + 0.14 * k, blue: 0.18 + 0.28 * k)
     }
 }
 #endif
