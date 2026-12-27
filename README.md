@@ -14,6 +14,8 @@
 
 6. **播放页「…」菜单项可点开**（`Sources/Coda/Features/Player/NowPlayingView.swift`）：iOS 26/27 下 SwiftUI `Menu` 在全屏播放页内存在命中测试异常（菜单能弹出、按压有动画却不执行动作），改用 UIKit 原生 `UIMenu` / `UIAction` 呈现与上游一致的原生浮层菜单，保留播放控制、歌词来源、歌词时间微调、睡眠定时、前往专辑/歌手、分享、下载、复制链接等全部条目且各项均可正常触发。
 
+7. **长按搜索圆球语音搜歌**（`Sources/Coda/Features/VoiceSearchOverlay.swift`、`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Sources/iOS&iPadOS/Config/Info.plist`）：长按底部搜索键 0.4 秒，从灵动岛位置展开新版 Siri 风格面板（上部黑色、下部液态玻璃、中间自然衔接，实时显示识别文字与声波），使用系统中文语音识别，松手后把识别词填入搜索框并展示结果；以「播放」开头的指令会自动播放首条匹配歌曲。短按仍保持普通搜索行为，并新增麦克风与语音识别权限说明。同时修复「我的」标签因分层 SF Symbol palette 渲染而不随选中着色的问题（强制 `.monochrome`）。
+
 ## 打包
 
 推送到 `main` 或手动触发 **Export Unsigned IPA** 工作流，在 Actions 的 Artifacts 中下载未签名 IPA（自签安装）。

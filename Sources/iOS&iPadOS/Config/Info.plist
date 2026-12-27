@@ -18,6 +18,10 @@
     <array>
         <string>audio</string>
     </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>长按搜索键进行语音搜歌需要使用麦克风</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>长按搜索键进行语音搜歌需要识别语音内容</string>
     <!-- Expose the app's Documents folder in the Files app (On My iPhone ▸
          Coda) so a downloaded update IPA is findable and can be imported into
          a signing tool. (#73, #50) -->

@@ -267,12 +267,16 @@ struct SearchView: View {
     /// 由系统搜索词直接驱动结果，避免上下两个重复输入框。
     var usesSystemSearchBar = false
     private let systemQuery: String
+    /// 语音搜歌带「播放」指令时，结果加载完成后自动播放首条匹配歌曲。
+    @Binding private var autoplayFirstResult: Bool
+    @EnvironmentObject private var player: PlayerService
     #if os(iOS)
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
-    init(query: String, focusRequested: Binding<Bool> = .constant(false), usesSystemSearchBar: Bool = false) {
+    init(query: String, focusRequested: Binding<Bool> = .constant(false), usesSystemSearchBar: Bool = false, autoplayFirstResult: Binding<Bool> = .constant(false)) {
         _focusRequested = focusRequested
+        _autoplayFirstResult = autoplayFirstResult
         self.usesSystemSearchBar = usesSystemSearchBar
         systemQuery = query
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
@@ -296,6 +300,11 @@ struct SearchView: View {
             guard usesSystemSearchBar else { return }
             searchText = newValue
             model.setQuery(newValue)
+        }
+        .onChange(of: model.songs) { songs in
+            guard autoplayFirstResult, let first = songs.first else { return }
+            autoplayFirstResult = false
+            player.play(tracks: songs, source: .none, startAt: first)
         }
         .appRootNavigationTitle(searchText.isEmpty
                                 ? String(localized: "探索")

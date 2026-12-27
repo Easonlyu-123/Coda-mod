@@ -805,6 +805,9 @@ public struct IOSMainWindow: View {
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var updater = IOSUpdater.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
+    #if os(iOS)
+    @StateObject private var voiceSearch = VoiceSearchController()
+    #endif
     @State private var pendingPlayerDestination: (() -> Void)?
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
@@ -819,6 +822,7 @@ public struct IOSMainWindow: View {
     @State private var lastNonSearchTab: IOSTab = .home
     @State private var tabSearchQuery = ""
     @State private var tabSearchPresented = false
+    @State private var voiceAutoplay = false
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
@@ -882,7 +886,43 @@ public struct IOSMainWindow: View {
             }
             .animation(.spring(duration: 0.3), value: toasts.current)
             .animation(.spring(duration: 0.35), value: player.hasCurrentTrack)
+            #if os(iOS)
+            // 长按搜索圆球 0.4 秒进入语音搜歌；短按仍由系统搜索圆球响应。
+            .overlay {
+                VoiceSearchLongPressInjector(
+                    onPressStart: { startVoiceSearch() },
+                    onPressEnd: { voiceSearch.stop(commit: true) }
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+            .overlay {
+                VoiceSearchSiriPanel(
+                    controller: voiceSearch,
+                    isPresented: voiceSearch.isPanelVisible
+                ) {
+                    voiceSearch.stop(commit: false)
+                }
+            }
+            #endif
     }
+
+    #if os(iOS)
+    private func startVoiceSearch() {
+        var queryBinding = $tabSearchQuery
+        var tabBinding = $selectedTab
+        var presentedBinding = $tabSearchPresented
+        var autoplayBinding = $voiceAutoplay
+        voiceSearch.start { spoken in
+            let cleaned = VoiceSearchController.cleanQuery(spoken)
+            guard !cleaned.isEmpty else { return }
+            autoplayBinding.wrappedValue = VoiceSearchController.isPlayCommand(spoken)
+            queryBinding.wrappedValue = cleaned
+            tabBinding.wrappedValue = .search
+            presentedBinding.wrappedValue = true
+        }
+    }
+    #endif
 
     /// The player loads its own artwork; the shared copy serves the ambient background.
     private var needsSharedArtwork: Bool {
@@ -1059,7 +1099,11 @@ public struct IOSMainWindow: View {
             // 展开态也会被强制拆成 iOS 26 的独立圆球。
             Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .search) {
                 tabStack(.search) {
-                    SearchView(query: tabSearchQuery, usesSystemSearchBar: true)
+                    SearchView(
+                        query: tabSearchQuery,
+                        usesSystemSearchBar: true,
+                        autoplayFirstResult: $voiceAutoplay
+                    )
                         .id(account.sessionRevision)
                 }
             }
@@ -1095,10 +1139,13 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏对部分 SF Symbol
-    /// （如「我的」）不会跟随 TabView 的 tint，这里按选中状态直接指定主题色。
+    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏中，
+    /// `person.crop.circle` 这类分层符号默认按 palette 渲染，圆背景不跟随
+    /// foregroundStyle，看起来「我的」永远不变红；强制 monochrome 后整个
+    /// 图标按选中状态使用主题色。
     private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool) -> some View {
         Label(title, systemImage: systemImage)
+            .symbolRenderingMode(.monochrome)
             .foregroundStyle(
                 isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.65))
             )
