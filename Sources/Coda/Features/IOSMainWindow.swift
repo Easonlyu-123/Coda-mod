@@ -1025,7 +1025,9 @@ public struct IOSMainWindow: View {
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
         iOS26TabView
-            .tabBarMinimizeBehavior(.never)
+            // Apple Music 风格：向下滚动时标签栏收起成液态玻璃圆球，
+            // bottomAccessory 迷你播放条同步落到两个圆球中间；向上滚动流畅展开。
+            .tabBarMinimizeBehavior(.onScrollDown)
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
@@ -1038,13 +1040,15 @@ public struct IOSMainWindow: View {
             Tab("推荐", systemImage: "house", value: .home) {
                 tabStack(.home) { HomeView() }
             }
+            Tab("我的", systemImage: "person.crop.circle", value: .library) {
+                tabStack(.library) { LibraryView(showLogin: $showLogin) }
+            }
+            // 搜索固定在最右：标签栏收起后作为右侧液态玻璃圆球保留，
+            // 选中的推荐/我的在左侧缩成圆球，迷你播放条居中，与 Apple Music 一致。
             // A regular tab: the search field lives in the page, not the bar,
             // and the 精选 playlist shelves sit under it.
             Tab("探索", systemImage: "magnifyingglass", value: .search) {
                 tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
-            }
-            Tab("我的", systemImage: "person.crop.circle", value: .library) {
-                tabStack(.library) { LibraryView(showLogin: $showLogin) }
             }
         }
     }
