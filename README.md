@@ -1,3 +1,17 @@
+> **本仓库是 [zylovehh/Coda](https://github.com/zylovehh/Coda) 的修改版**，基于上游 commit [`eebd510`](https://github.com/zylovehh/Coda/commit/eebd510075a9633616fddd98dde70f18516437be)。
+> 仅做下述两处小改动，其余代码与资源保持原版不变。原项目以 AGPL-3.0-or-later 发布，版权归原作者及贡献者所有，详见 [LICENSE](LICENSE)。
+
+## 本仓库相对上游的改动
+
+1. **播放时不自动熄屏**（`Sources/Coda/Features/Player/PlaybackLifecycle.swift`）：iOS 前台播放时开启 `UIApplication.shared.isIdleTimerDisabled = true`（覆盖歌词页与全屏播放页），暂停或切到后台自动恢复系统自动锁屏；无需额外权限。
+2. **洛雪音源优先并按序回退**（`Sources/Coda/Core/Player/Unblock/UnblockResolver.swift`）：由并行赛跑改为严格按「洛雪音源 → pyncmd → 已登录平台 → 其他平台 → 汽水」顺序尝试；洛雪单源超时放宽到 12 秒，增加直链 HEAD 探活；洛雪与 pyncmd 的临时失败不再缓存 10 分钟，其他音源失败记忆缩短到 60 秒；只有所有音源都失败才报播放错误，解决偶发「播放错误、退出重进又能放」的问题。
+
+## 打包
+
+推送到 `main` 或手动触发 **Export Unsigned IPA** 工作流，在 Actions 的 Artifacts 中下载未签名 IPA（自签安装）。
+
+---
+
 <p align="center">
   <img src="docs/assets/icon.png" width="128" alt="Coda 图标">
 </p>
