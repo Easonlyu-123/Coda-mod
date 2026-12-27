@@ -182,6 +182,12 @@ final class PlayerService: ObservableObject {
     /// tried for it, so a stream that dies mid-song moves on to the next one.
     @Published private(set) var currentUnblockSourceID: AudioSourceID?
     private var attemptedUnblockSources: Set<AudioSourceID> = []
+    /// A platform's own CDN URL can expire or fail transiently. Allow one
+    /// unblock-chain rescue for it before reporting the track unplayable.
+    private var directURLFallbackUsed = false
+    /// Set when that rescue starts so `resolveSource` skips the same broken
+    /// platform URL and goes straight to the unblock sources.
+    private var skipPlatformDirectOnce = false
     @Published private(set) var isTrial = false
     let clock = PlaybackClock()
     let lyricsCursor = LyricsCursor()
@@ -1386,6 +1392,8 @@ final class PlayerService: ObservableObject {
         unblockSource = nil
         currentUnblockSourceID = nil
         attemptedUnblockSources = []
+        directURLFallbackUsed = false
+        skipPlatformDirectOnce = false
         isTrial = false
         lyrics = nil
         resolvedLyricsSource = nil
@@ -1439,22 +1447,26 @@ final class PlayerService: ObservableObject {
         let settings = SettingsManager.shared
         let quality = settings.audioQuality.rawValue
         let isNetease = MusicProviderContext.shared.current == .netease
+        let skipDirect = skipPlatformDirectOnce
+        skipPlatformDirectOnce = false
         var data: SongURLData?
-        if track.platformSong?.source == .qishui {
-            do { data = try await NeteaseAPI.songURL(ids: [track.id], level: settings.preferredPlaybackQuality.rawValue).first }
-            catch {
-                onFailure?(error)
-                // Without membership or rights, look for the song elsewhere.
-                guard (error as? QishuiError)?.invitesUnblock == true else { return nil }
+        if !skipDirect {
+            if track.platformSong?.source == .qishui {
+                do { data = try await NeteaseAPI.songURL(ids: [track.id], level: settings.preferredPlaybackQuality.rawValue).first }
+                catch {
+                    onFailure?(error)
+                    // Without membership or rights, look for the song elsewhere.
+                    guard (error as? QishuiError)?.invitesUnblock == true else { return nil }
+                }
+            } else if isNetease || settings.alwaysHighestAudioQuality {
+                data = try? await NeteaseAPI.preferredSongURL(id: track.id,
+                    quality: settings.preferredPlaybackQuality, alwaysHighest: settings.alwaysHighestAudioQuality)
+            } else {
+                data = try? await NeteaseAPI.songURL(ids: [track.id], level: quality).first
             }
-        } else if isNetease || settings.alwaysHighestAudioQuality {
-            data = try? await NeteaseAPI.preferredSongURL(id: track.id,
-                quality: settings.preferredPlaybackQuality, alwaysHighest: settings.alwaysHighestAudioQuality)
-        } else {
-            data = try? await NeteaseAPI.songURL(ids: [track.id], level: quality).first
-        }
-        if !isNetease, data?.url == nil, quality != AudioQuality.standard.rawValue {
-            data = try? await NeteaseAPI.songURL(ids: [track.id], level: AudioQuality.standard.rawValue).first
+            if !isNetease, data?.url == nil, quality != AudioQuality.standard.rawValue {
+                data = try? await NeteaseAPI.songURL(ids: [track.id], level: AudioQuality.standard.rawValue).first
+            }
         }
         var url: URL?
         var unblock: ResolvedAudioSource?
@@ -1467,8 +1479,13 @@ final class PlayerService: ObservableObject {
         // a mixed playlist plays without switching the current platform;
         // only then look for the same recording elsewhere.
         if url == nil || data?.freeTrialInfo != nil {
-            if let own = await ownPlatformURLString(for: track, quality: quality),
-               let ownURL = track.playbackURL(own) {
+            let own: String?
+            if skipDirect {
+                own = nil
+            } else {
+                own = await ownPlatformURLString(for: track, quality: quality)
+            }
+            if let own, let ownURL = track.playbackURL(own) {
                 url = ownURL
                 data = nil
             } else {
@@ -1811,11 +1828,17 @@ final class PlayerService: ObservableObject {
         }
     }
 
-    /// A third-party stream died mid-song: resolve again without the sources
-    /// already tried and resume where it stopped.
+    /// A third-party stream died mid-song, or the platform's own CDN link
+    /// failed transiently: resolve again without the sources already tried
+    /// and resume where it stopped.
     private func retryNextUnblockSource(_ track: Track, generation: Int, resumeAt: TimeInterval) -> Bool {
-        guard let failed = currentUnblockSourceID else { return false }
-        attemptedUnblockSources.insert(failed)
+        if let failed = currentUnblockSourceID {
+            attemptedUnblockSources.insert(failed)
+        } else {
+            guard !directURLFallbackUsed else { return false }
+            directURLFallbackUsed = true
+            skipPlatformDirectOnce = true
+        }
         currentUnblockSourceID = nil
         unblockSource = nil
         engine.stop(deck: activeDeck)
@@ -3017,6 +3040,8 @@ final class PlayerService: ObservableObject {
         // A handed-over track plays from a complete local file.
         currentUnblockSourceID = nil
         attemptedUnblockSources = []
+        directURLFallbackUsed = false
+        skipPlatformDirectOnce = false
         isTrial = false
         isPlaying = true
         progress = engine.position(of: deck)
