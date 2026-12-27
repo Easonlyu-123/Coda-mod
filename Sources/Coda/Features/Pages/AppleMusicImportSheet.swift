@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Paste an Apple Music playlist link, pick a preferred platform, and the
-/// playlist is saved as a local playlist named "Apple": each song is looked
-/// up on the preferred platform first, then on the other logged-in platforms,
-/// so one playlist can mix platforms.
+/// Paste an Apple Music playlist link, pick a preferred platform, and each
+/// matched song is added to its own platform's 「我喜欢的音乐」 favorites:
+/// searched on the preferred platform first, then on the other logged-in
+/// platforms, so one import can collect songs across platforms.
 struct AppleMusicImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var account: AccountStore
@@ -56,7 +56,7 @@ struct AppleMusicImportSheet: View {
 
     private var inputSection: some View {
         VStack(spacing: Theme.Spacing.section) {
-            Text("粘贴 Apple Music 歌单链接，每首歌先在优先平台上找，找不到就依次去其他已登录的平台上找，找到的都放进本地歌单「Apple」里，一张歌单、多个平台，不用切换")
+            Text("粘贴 Apple Music 歌单链接，每首歌先在优先平台上找，找不到就依次去其他已登录的平台上找，找到的歌会直接加进各自平台的「我喜欢的音乐」（红心收藏），不再单独建本地歌单")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -107,7 +107,7 @@ struct AppleMusicImportSheet: View {
         VStack(spacing: Theme.Spacing.section) {
             ProgressView()
             if progressTotal > 0 {
-                Text("正在匹配第 \(progressDone) / \(progressTotal) 首…")
+                Text("正在匹配并收藏第 \(progressDone) / \(progressTotal) 首…")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -131,7 +131,7 @@ struct AppleMusicImportSheet: View {
     private var doneSection: some View {
         VStack(spacing: Theme.Spacing.section) {
             if let result {
-                Text("已导入 \(result.imported) 首到本地歌单「Apple」")
+                Text("已收藏 \(result.favorited) 首到「我喜欢的音乐」")
                     .font(Theme.Typography.body.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, Theme.Layout.contentInset)
@@ -146,6 +146,24 @@ struct AppleMusicImportSheet: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, Theme.Layout.contentInset)
+                }
+                if !result.favoriteFailures.isEmpty {
+                    Text("其中 \(result.favoriteFailures.count) 首匹配到了但收藏失败：")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(result.favoriteFailures.prefix(10)), id: \.self) { reason in
+                                Text(reason)
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    }
+                    .frame(maxHeight: 120)
                 }
                 if !result.missing.isEmpty {
                     Text("以下 \(result.missing.count) 首在已登录的平台上都没找到：")
@@ -165,9 +183,11 @@ struct AppleMusicImportSheet: View {
                     }
                     .frame(maxHeight: 220)
                 }
-                Text("已保存到本地歌单「Apple」，在歌单列表里就能看到。")
+                Text("各平台的「我喜欢的音乐」互相独立，切到对应平台即可看到从该平台收藏的歌。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Theme.Layout.contentInset)
             }
         }
     }
@@ -202,7 +222,7 @@ struct AppleMusicImportSheet: View {
                 try Task.checkCancellation()
                 result = outcome
                 phase = .done
-                ToastCenter.shared.show("已导入 \(outcome.imported) 首到本地歌单「Apple」")
+                ToastCenter.shared.show("已收藏 \(outcome.favorited) 首到「我喜欢的音乐」")
             } catch is CancellationError {
                 phase = .input
             } catch {
