@@ -1593,7 +1593,6 @@ struct NowPlayingTrackMoreMenu: View {
                 guard let player else { return }
                 player.activePanel = player.activePanel == .queue ? nil : .queue
             })
-            elements.append(UIMenu.separator())
         }
 
         var lyricsItems: [UIMenuElement] = LyricsSource.allCases.map { source in
@@ -1603,12 +1602,11 @@ struct NowPlayingTrackMoreMenu: View {
         }
         let lyricsStatus = nativeLyricsStatus
         if !lyricsStatus.isEmpty {
-            lyricsItems.append(UIMenu.separator())
             lyricsItems.append(UIAction(title: lyricsStatus, attributes: .disabled) { _ in })
         }
         elements.append(UIMenu(title: player.lyricsSourceLoading ? "歌词来源（加载中…）" : "歌词来源",
                                image: UIImage(systemName: "quote.bubble"),
-                               options: .displayAsMenu,
+                               options: [],
                                children: lyricsItems))
 
         if showsLyricsAdjustment {
@@ -1628,11 +1626,9 @@ struct NowPlayingTrackMoreMenu: View {
             })
         }
 
-        elements.append(UIMenu.separator())
         var timerItems: [UIMenuElement] = []
         if let activeStatus = nativeSleepTimerStatus {
             timerItems.append(UIAction(title: activeStatus, image: UIImage(systemName: "timer"), attributes: .disabled) { _ in })
-            timerItems.append(UIMenu.separator())
         }
         for minutes in [15, 30, 45, 60, 90] {
             timerItems.append(UIAction(title: "\(minutes) 分钟",
@@ -1645,16 +1641,14 @@ struct NowPlayingTrackMoreMenu: View {
             player?.sleepTimer.scheduleAtEndOfCurrentTrack()
         })
         if player.sleepTimer.state.isActive {
-            timerItems.append(UIMenu.separator())
             timerItems.append(UIAction(title: "取消睡眠定时", attributes: .destructive) { [weak player] _ in
                 player?.sleepTimer.cancel()
             })
         }
         elements.append(UIMenu(title: "睡眠定时",
                                image: UIImage(systemName: player.sleepTimer.state.isActive ? "timer.circle.fill" : "timer"),
-                               options: .displayAsMenu,
+                               options: [],
                                children: timerItems))
-        elements.append(UIMenu.separator())
 
         if track.album.id != 0 {
             let album = track.album
@@ -1670,7 +1664,7 @@ struct NowPlayingTrackMoreMenu: View {
         }
         if !artistItems.isEmpty {
             elements.append(UIMenu(title: "前往歌手", image: UIImage(systemName: "music.mic"),
-                                   options: .displayAsMenu, children: artistItems))
+                                   options: [], children: artistItems))
         }
         if let url = track.musicShareURL {
             elements.append(UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { _ in
@@ -1741,7 +1735,7 @@ struct NowPlayingTrackMoreMenu: View {
             actions.append(UIAction(title: "取消下载", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
                 Task { await downloads.cancel(job.id) }
             })
-            return UIMenu(title: "下载管理", options: .displayAsMenu, children: actions)
+            return UIMenu(title: "下载管理", options: [], children: actions)
         }
         if job.status.canResume {
             return UIAction(title: "继续下载", image: UIImage(systemName: "play")) { _ in

@@ -1192,8 +1192,8 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.tabViewBottomAccessory {
             IOSMiniPlayerAccessory(
-                transitionNamespace: transitionNamespace,
-                selectedTab: $selectedTab
+                selectedTab: $selectedTab,
+                transitionNamespace: transitionNamespace
             )
                 .environment(\.colorScheme, colorScheme)
         }
