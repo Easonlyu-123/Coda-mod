@@ -269,7 +269,6 @@ struct SearchView: View {
     private let systemQuery: String
     /// 语音搜歌带「播放」指令时，结果加载完成后自动播放首条匹配歌曲。
     @Binding private var autoplayFirstResult: Bool
-    @EnvironmentObject private var player: PlayerService
     #if os(iOS)
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
@@ -304,7 +303,7 @@ struct SearchView: View {
         .onChange(of: model.songs) { songs in
             guard autoplayFirstResult, let first = songs.first else { return }
             autoplayFirstResult = false
-            player.play(tracks: songs, source: .none, startAt: first)
+            PlayerService.shared.play(tracks: songs, source: .none, startAt: first)
         }
         .appRootNavigationTitle(searchText.isEmpty
                                 ? String(localized: "探索")

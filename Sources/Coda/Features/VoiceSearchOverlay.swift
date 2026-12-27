@@ -250,60 +250,66 @@ struct VoiceSearchSiriPanel: View {
         let scale: CGFloat = expanded ? 1 : 0.24
         let offsetY: CGFloat = expanded ? 0 : -41
 
-        ZStack(alignment: .top) {
-            // 液态玻璃底 + 上部黑色渐变，交界处平滑过渡到玻璃。
-            RoundedRectangle(cornerRadius: 42, style: .continuous)
-                .fill(Color.black.opacity(0.18))
-                .overlay {
-                    LinearGradient(
-                        colors: [
-                            Color.black,
-                            Color.black.opacity(0.98),
-                            Color.black.opacity(0.55),
-                            Color.black.opacity(0.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .init(x: 0.5, y: 0.62)
-                    )
-                }
-                .overlay {
-                    VStack(spacing: 14) {
-                        HStack(spacing: 6) {
-                            ForEach(0..<5, id: \.self) { index in
-                                VoiceWaveBar(isListening: controller.isListening, index: index)
-                            }
+        glassBackdrop(width: width, height: height)
+            .frame(width: width, height: height)
+            .scaleEffect(scale, anchor: .top)
+            .offset(y: offsetY)
+            .opacity(expanded ? 1 : 0)
+            .animation(.spring(response: 0.42, dampingFraction: 0.78), value: expanded)
+    }
+
+    @ViewBuilder
+    private func glassBackdrop(width: CGFloat, height: CGFloat) -> some View {
+        let base = RoundedRectangle(cornerRadius: 42, style: .continuous)
+            .fill(Color.black.opacity(0.18))
+            .overlay {
+                LinearGradient(
+                    colors: [
+                        Color.black,
+                        Color.black.opacity(0.98),
+                        Color.black.opacity(0.55),
+                        Color.black.opacity(0.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .init(x: 0.5, y: 0.62)
+                )
+            }
+            .overlay {
+                VStack(spacing: 14) {
+                    HStack(spacing: 6) {
+                        ForEach(0..<5, id: \.self) { index in
+                            VoiceWaveBar(isListening: controller.isListening, index: index)
                         }
-                        .frame(height: 32)
-                        .padding(.top, 28)
-
-                        Text(controller.transcript.isEmpty ? controller.statusMessage : controller.transcript)
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(4)
-                            .padding(.horizontal, 24)
-                            .padding(.top, height * 0.16)
-
-                        Spacer(minLength: 0)
-
-                        Text("松手后搜索并播放")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.72))
-                            .padding(.bottom, 26)
                     }
-                    .frame(width: width, height: height)
+                    .frame(height: 32)
+                    .padding(.top, 28)
+
+                    Text(controller.transcript.isEmpty ? controller.statusMessage : controller.transcript)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                        .padding(.horizontal, 24)
+                        .padding(.top, height * 0.16)
+
+                    Spacer(minLength: 0)
+
+                    Text("松手后搜索并播放")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.72))
+                        .padding(.bottom, 26)
                 }
-                #if compiler(>=6.2)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 42, style: .continuous))
-                #else
-                .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
-                #endif
+                .frame(width: width, height: height)
+            }
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            base.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 42, style: .continuous))
+        } else {
+            base.clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
         }
-        .frame(width: width, height: height)
-        .scaleEffect(scale, anchor: .top)
-        .offset(y: offsetY)
-        .opacity(expanded ? 1 : 0)
-        .animation(.spring(response: 0.42, dampingFraction: 0.78), value: expanded)
+        #else
+        base.clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+        #endif
     }
 }
 
