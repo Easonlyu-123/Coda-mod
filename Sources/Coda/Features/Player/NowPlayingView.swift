@@ -1532,7 +1532,11 @@ struct NowPlayingTrackMoreMenu: View {
         // 用 UIKit 原生 UIMenu 而不是 SwiftUI Menu：外观与上游「…」浮层菜单一致，
         // 但菜单项走 UIAction 闭包，规避 iOS 26/27 下 SwiftUI Menu 在全屏播放页里
         // 按压有动画却不执行动作的问题。
-        NativeMoreMenuButton(elements: nativeMenuElements(), tint: usesPortraitStyle ? .white : tint)
+        NativeMoreMenuButton(
+            elements: nativeMenuElements(),
+            signature: nativeMenuSignature,
+            tint: usesPortraitStyle ? .white : tint
+        )
             .frame(width: usesPortraitStyle ? 40 : 44, height: usesPortraitStyle ? 40 : 44)
             .accessibilityLabel("更多操作")
             .accessibilityIdentifier(accessibilityID)
@@ -1540,6 +1544,30 @@ struct NowPlayingTrackMoreMenu: View {
     }
 
     #if os(iOS)
+    /// 播放进度等高频状态会反复重算 SwiftUI body；菜单内容只要关键状态没变
+    /// 就必须保持稳定，否则正在显示的 UIMenu 会被替换掉，表现为菜单项按下
+    /// 有高亮动画却不执行动作。
+    private var nativeMenuSignature: String {
+        let downloadState = DownloadManager.shared.jobsByTrackID[track.id]
+            .map { String(describing: $0.status) } ?? "none"
+        return [
+            "track=\(track.id)",
+            "current=\(player.currentTrack?.id ?? 0)",
+            "lyricsSource=\(String(describing: player.lyricsSource))",
+            "lyricsLoading=\(player.lyricsSourceLoading)",
+            "lyricsStatus=\(nativeLyricsStatus)",
+            "lyricsEmpty=\(player.lyrics?.isEmpty != false)",
+            "sleepTimer=\(String(describing: player.sleepTimer.state))",
+            "hasTrack=\(player.hasCurrentTrack)",
+            "fm=\(player.isFMMode)",
+            "shuffle=\(player.shuffleEnabled)",
+            "repeat=\(String(describing: player.repeatMode))",
+            "panel=\(String(describing: player.activePanel))",
+            "download=\(downloadState)",
+            "flags=\(usesPortraitStyle),\(showsPlaybackControls),\(showsLyricsAdjustment)",
+        ].joined(separator: "|")
+    }
+
     private func nativeMenuElements() -> [UIMenuElement] {
         var elements: [UIMenuElement] = []
         let openDestination = onOpenDestination
@@ -1565,6 +1593,7 @@ struct NowPlayingTrackMoreMenu: View {
                 guard let player else { return }
                 player.activePanel = player.activePanel == .queue ? nil : .queue
             })
+            elements.append(UIMenu.separator())
         }
 
         var lyricsItems: [UIMenuElement] = LyricsSource.allCases.map { source in
@@ -1574,11 +1603,12 @@ struct NowPlayingTrackMoreMenu: View {
         }
         let lyricsStatus = nativeLyricsStatus
         if !lyricsStatus.isEmpty {
+            lyricsItems.append(UIMenu.separator())
             lyricsItems.append(UIAction(title: lyricsStatus, attributes: .disabled) { _ in })
         }
         elements.append(UIMenu(title: player.lyricsSourceLoading ? "歌词来源（加载中…）" : "歌词来源",
                                image: UIImage(systemName: "quote.bubble"),
-                               options: [],
+                               options: .displayAsMenu,
                                children: lyricsItems))
 
         if showsLyricsAdjustment {
@@ -1598,9 +1628,11 @@ struct NowPlayingTrackMoreMenu: View {
             })
         }
 
+        elements.append(UIMenu.separator())
         var timerItems: [UIMenuElement] = []
         if let activeStatus = nativeSleepTimerStatus {
             timerItems.append(UIAction(title: activeStatus, image: UIImage(systemName: "timer"), attributes: .disabled) { _ in })
+            timerItems.append(UIMenu.separator())
         }
         for minutes in [15, 30, 45, 60, 90] {
             timerItems.append(UIAction(title: "\(minutes) 分钟",
@@ -1613,14 +1645,16 @@ struct NowPlayingTrackMoreMenu: View {
             player?.sleepTimer.scheduleAtEndOfCurrentTrack()
         })
         if player.sleepTimer.state.isActive {
+            timerItems.append(UIMenu.separator())
             timerItems.append(UIAction(title: "取消睡眠定时", attributes: .destructive) { [weak player] _ in
                 player?.sleepTimer.cancel()
             })
         }
         elements.append(UIMenu(title: "睡眠定时",
                                image: UIImage(systemName: player.sleepTimer.state.isActive ? "timer.circle.fill" : "timer"),
-                               options: [],
+                               options: .displayAsMenu,
                                children: timerItems))
+        elements.append(UIMenu.separator())
 
         if track.album.id != 0 {
             let album = track.album
@@ -1636,7 +1670,7 @@ struct NowPlayingTrackMoreMenu: View {
         }
         if !artistItems.isEmpty {
             elements.append(UIMenu(title: "前往歌手", image: UIImage(systemName: "music.mic"),
-                                   options: [], children: artistItems))
+                                   options: .displayAsMenu, children: artistItems))
         }
         if let url = track.musicShareURL {
             elements.append(UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { _ in
@@ -1707,7 +1741,7 @@ struct NowPlayingTrackMoreMenu: View {
             actions.append(UIAction(title: "取消下载", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
                 Task { await downloads.cancel(job.id) }
             })
-            return UIMenu(title: "下载管理", options: [], children: actions)
+            return UIMenu(title: "下载管理", options: .displayAsMenu, children: actions)
         }
         if job.status.canResume {
             return UIAction(title: "继续下载", image: UIImage(systemName: "play")) { _ in
@@ -1945,21 +1979,37 @@ struct NowPlayingTrackMoreMenu: View {
 /// 直接派发，绕开 iOS 26/27 全屏播放页里 SwiftUI Menu 项只播放动画不执行动作的问题。
 private struct NativeMoreMenuButton: UIViewRepresentable {
     let elements: [UIMenuElement]
+    let signature: String
     let tint: Color
     @Environment(\.sizeCategory) private var sizeCategory
+
+    final class Coordinator {
+        var appliedSignature: String?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
         button.showsMenuAsPrimaryAction = true
+        configure(button)
+        button.menu = UIMenu(children: elements)
+        context.coordinator.appliedSignature = signature
         return button
     }
 
     func updateUIView(_ button: UIButton, context: Context) {
+        configure(button)
+        guard context.coordinator.appliedSignature != signature else { return }
+        context.coordinator.appliedSignature = signature
+        button.menu = UIMenu(children: elements)
+    }
+
+    private func configure(_ button: UIButton) {
         let symbolSize: CGFloat = sizeCategory == .large ? 22 : 20
         let config = UIImage.SymbolConfiguration(pointSize: symbolSize, weight: .semibold)
         button.setImage(UIImage(systemName: "ellipsis", withConfiguration: config), for: .normal)
         button.tintColor = UIColor(tint)
-        button.menu = UIMenu(children: elements)
     }
 }
 #endif

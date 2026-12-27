@@ -67,8 +67,10 @@ struct NowPlayingControlsTouchObserver: UIViewRepresentable {
         @objc private func touchChanged(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
             case .began:
+                // 不要在按下瞬间触发 SwiftUI 状态更新：系统菜单（如播放页「…」）
+                // 弹出期间的重绘会替换掉正在显示的菜单，导致菜单项有高亮动画
+                // 却不执行动作。自动隐藏计时器在松手时统一刷新即可。
                 isTracking = true
-                onInteractionChange?(true)
             case .ended, .cancelled, .failed:
                 guard isTracking else { break }
                 isTracking = false

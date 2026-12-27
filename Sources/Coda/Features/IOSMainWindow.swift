@@ -1192,8 +1192,8 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.tabViewBottomAccessory {
             IOSMiniPlayerAccessory(
-                selectedTab: $selectedTab,
-                transitionNamespace: transitionNamespace
+                transitionNamespace: transitionNamespace,
+                selectedTab: $selectedTab
             )
                 .environment(\.colorScheme, colorScheme)
         }
@@ -1209,14 +1209,13 @@ private struct IOSMiniPlayerAccessory: View {
 
     var body: some View {
         let isInline = placement.map { $0 == .inline } ?? false
-        HStack(spacing: isInline ? 6 : 0) {
-            if isInline {
-                Spacer(minLength: 0)
-            }
+        HStack(spacing: isInline ? 12 : 0) {
             IOSMiniPlayerBar(presentation: presentation)
                 .nowPlayingTransitionSource(in: transitionNamespace)
+                .frame(maxWidth: .infinity)
             if isInline {
-                Spacer(minLength: 0)
+                // 独立玻璃搜索圆球：与迷你播放条留出明确间距，并自带圆形玻璃
+                // 表面，避免在收起态被融合进中间的播放条。
                 Button {
                     selectedTab = .search
                 } label: {
@@ -1225,16 +1224,12 @@ private struct IOSMiniPlayerAccessory: View {
                         .foregroundStyle(Theme.accent)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .background {
-                            Circle()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
-                        }
                 }
                 .buttonStyle(.plain)
+                .glassEffect(.regular, in: Circle())
                 .accessibilityLabel("搜索")
             }
         }
-        .frame(maxWidth: isInline ? .infinity : nil)
     }
 
     private var presentation: IOSMiniPlayerBar.Presentation {
