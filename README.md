@@ -10,6 +10,8 @@
 
 4. **底部液态玻璃栏对齐 Apple Music**（`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/GlassTabBar.swift`、`Tests/CodaCoreTests/AppleMusicChromeLayoutTests.swift`）：搜索「探索」设为系统 `.search` role 固定在最右侧独立液态玻璃圆球；iOS 26 标签栏改为向下滚动收起，并在 TabView 上显式设置主题强调色保证三项选中一致变红（`tabBarMinimizeBehavior(.onScrollDown)`），选中项缩成左侧液态玻璃圆球、搜索保留为右侧圆球，迷你播放条从上方下移到两球中间并共用系统液态玻璃表面；收起态播放按钮加圆形高光、封面加细描边；新增搜索置底的纯逻辑测试。
 
+5. **播放偶发失败与加载缓慢的稳健性修复**（`Sources/Coda/Core/Player/Unblock/AudioSourceHTTPClient.swift`、`Sources/Coda/Core/Player/Unblock/UnblockResolver.swift`、`Sources/Coda/Core/Player/PlayerService.swift`、`Tests/CodaCoreTests/AudioSourceRetryTests.swift`）：音源请求对 408/429/5xx 与超时/断线自动重试一次；HEAD 探活只淘汰确定失效的 404/410，不再把需要播放 Referer 的 403 直链误判为死链；放宽按序取链超时预算并缩短失败记忆；平台直链下载失败时也允许救援换源一次，全部音源穷尽后才报播放错误；新增重试判定与探活判定的逻辑测试。
+
 ## 打包
 
 推送到 `main` 或手动触发 **Export Unsigned IPA** 工作流，在 Actions 的 Artifacts 中下载未签名 IPA（自签安装）。
