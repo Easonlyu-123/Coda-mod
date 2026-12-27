@@ -17,10 +17,34 @@ enum AudioSourceError: LocalizedError {
     }
 }
 
+/// Whether a failed audio-source request is worth repeating once. Only
+/// transient transport / gateway failures are retried; 403, 404 and bad
+/// responses fail fast so the resolver can move on to the next source.
+enum AudioSourceRetryPolicy {
+    static func shouldRetry(status: Int) -> Bool {
+        status == 408 || status == 429 || (500..<505).contains(status)
+    }
+
+    static func shouldRetry(error: URLError) -> Bool {
+        switch error.code {
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed, .resourceUnavailable,
+             .notConnectedToInternet, .secureConnectionFailed:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 struct AudioSourceClient {
     static let shared = AudioSourceClient()
 
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
+    /// One attempt. A transient failure gets one short backoff retry, so a
+    /// single request stays bounded while surviving a momentary 503 or timeout.
+    static let requestTimeout: TimeInterval = 8
+    static let retryBackoff: TimeInterval = 0.3
     private let session: URLSession
 
     init(session: URLSession? = nil) {
@@ -34,8 +58,8 @@ struct AudioSourceClient {
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 10
+        configuration.timeoutIntervalForRequest = Self.requestTimeout
+        configuration.timeoutIntervalForResource = 30
         self.session = URLSession(configuration: configuration)
     }
 
@@ -56,7 +80,7 @@ struct AudioSourceClient {
         userAgent: String = "Mozilla/5.0"
     ) async throws -> Data {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 10
+        request.timeoutInterval = Self.requestTimeout
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         return try await execute(request, source: source, operation: operation)
     }
@@ -67,38 +91,47 @@ struct AudioSourceClient {
         operation: String
     ) async throws -> Data {
         let startedAt = Date()
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                logFailure(source: source, operation: operation, url: request.url, detail: "non-http", startedAt: startedAt)
-                throw AudioSourceError.invalidResponse
+        for attempt in 0...1 {
+            if attempt > 0 {
+                try await Task.sleep(nanoseconds: UInt64(Self.retryBackoff * 1_000_000_000))
             }
-            guard (200..<300).contains(httpResponse.statusCode) else {
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    logFailure(source: source, operation: operation, url: request.url, detail: "non-http", startedAt: startedAt)
+                    throw AudioSourceError.invalidResponse
+                }
+                let status = httpResponse.statusCode
+                guard (200..<300).contains(status) else {
+                    if attempt == 0 && AudioSourceRetryPolicy.shouldRetry(status: status) { continue }
+                    logFailure(
+                        source: source,
+                        operation: operation,
+                        url: request.url,
+                        detail: "status=\(status)",
+                        startedAt: startedAt
+                    )
+                    throw AudioSourceError.httpStatus(status)
+                }
+                return data
+            } catch let error as AudioSourceError {
+                throw error
+            } catch let error as URLError {
+                if attempt == 0 && AudioSourceRetryPolicy.shouldRetry(error: error) { continue }
                 logFailure(
                     source: source,
                     operation: operation,
                     url: request.url,
-                    detail: "status=\(httpResponse.statusCode)",
+                    detail: "url-error=\(error.code.rawValue)",
                     startedAt: startedAt
                 )
-                throw AudioSourceError.httpStatus(httpResponse.statusCode)
+                throw AudioSourceError.transport(error.code)
+            } catch {
+                logFailure(source: source, operation: operation, url: request.url, detail: "unexpected", startedAt: startedAt)
+                throw error
             }
-            return data
-        } catch let error as AudioSourceError {
-            throw error
-        } catch let error as URLError {
-            logFailure(
-                source: source,
-                operation: operation,
-                url: request.url,
-                detail: "url-error=\(error.code.rawValue)",
-                startedAt: startedAt
-            )
-            throw AudioSourceError.transport(error.code)
-        } catch {
-            logFailure(source: source, operation: operation, url: request.url, detail: "unexpected", startedAt: startedAt)
-            throw error
         }
+        throw AudioSourceError.invalidResponse
     }
 
     private func logFailure(
