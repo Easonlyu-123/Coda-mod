@@ -19,12 +19,15 @@ enum UnblockResolver {
         let attemptedSources: Set<AudioSourceID>
     }
 
-    static let sourceTimeout: TimeInterval = 8
-    /// The LX Music parsing services can be slower than the platform APIs.
-    static let lxMusicTimeout: TimeInterval = 12
-    static let totalTimeout: TimeInterval = 60
+    static let sourceTimeout: TimeInterval = 14
+    /// The LX Music parsing services can be slower than the platform APIs and
+    /// may retry one transient gateway failure internally.
+    static let lxMusicTimeout: TimeInterval = 20
+    /// Generous enough that a slow first source never consumes the budget for
+    /// the remaining sources; playback still starts as soon as one succeeds.
+    static let totalTimeout: TimeInterval = 120
     /// Qishui runs after the others and needs time to fetch and decrypt.
-    static let qishuiTimeout: TimeInterval = 20
+    static let qishuiTimeout: TimeInterval = 24
 
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
     private static let parallelSources: [any UnblockSource] = [
@@ -106,22 +109,27 @@ enum UnblockResolver {
         return (nil, failed)
     }
 
-    /// A HEAD probe filters out dead or forbidden CDN links without pulling
-    /// the audio body. 405/501 and transport errors are left to the playback
-    /// engine's own fallback, so a CDN that dislikes HEAD is not discarded.
+    /// A HEAD probe only rejects links that are definitively gone (404/410).
+    /// Many CDNs reject a bare HEAD with 403 because the real playback request
+    /// carries Referer/Cookie headers, so treating 403 as dead threw away
+    /// working streams. 405/501, timeouts and transport errors all fall
+    /// through to the playback engine's own fallback.
     private static func isPlayable(_ url: URL) async -> Bool {
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
-        request.timeoutInterval = 6
+        request.timeoutInterval = 3
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return false }
-            if http.statusCode == 405 || http.statusCode == 501 { return true }
-            return (200..<300).contains(http.statusCode)
+            guard let http = response as? HTTPURLResponse else { return true }
+            return !isDefinitelyDeadProbeStatus(http.statusCode)
         } catch {
             return true
         }
+    }
+
+    static func isDefinitelyDeadProbeStatus(_ status: Int) -> Bool {
+        status == 404 || status == 410
     }
 
     /// One source's answer; failures are logged and read as "no stream".
@@ -173,7 +181,7 @@ enum UnblockResolver {
 /// rate limits or timeouts, and they must stay first in line on every try.
 actor UnblockFailureMemory {
     static let shared = UnblockFailureMemory()
-    static let lifetime: TimeInterval = 60
+    static let lifetime: TimeInterval = 20
 
     private struct Key: Hashable {
         let source: AudioSourceID
