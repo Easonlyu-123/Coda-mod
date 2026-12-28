@@ -12,6 +12,8 @@ final class VoiceSearchController: ObservableObject {
     @Published private(set) var transcript = ""
     @Published private(set) var statusMessage = ""
     @Published private(set) var audioLevel: CGFloat = 0
+    /// 新 Siri 液态玻璃球的状态，驱动 .siriGlass 修饰器。
+    @Published var siriState: SiriGlassState = .idle
     /// 把同一个麦克风缓冲区送给 Siri 液态玻璃球，驱动红绿声波。
     let voiceFeed = SiriGlassAudio.Feed()
 
@@ -47,6 +49,7 @@ final class VoiceSearchController: ObservableObject {
         transcript = ""
         statusMessage = "正在聆听…"
         isPanelVisible = true
+        siriState = .listening
 
         guard recognizer?.isAvailable == true else {
             statusMessage = "当前设备暂不支持语音识别"
@@ -78,6 +81,7 @@ final class VoiceSearchController: ObservableObject {
         isListening = false
         isPanelVisible = false
         audioLevel = 0
+        siriState = .idle
 
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let handler = onFinish

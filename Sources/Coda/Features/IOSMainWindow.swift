@@ -898,7 +898,7 @@ public struct IOSMainWindow: View {
             }
             .overlay {
                 if #available(iOS 17.0, *) {
-                    VoiceSiriDrop(controller: voiceSearch, audio: .feed(voiceSearch.voiceFeed))
+                    Color.clear.siriGlass($voiceSearch.siriState, audio: .feed(voiceSearch.voiceFeed))
                 }
             }
             #endif

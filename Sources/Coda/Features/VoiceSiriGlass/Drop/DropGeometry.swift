@@ -29,12 +29,12 @@ struct WindowMetrics: Equatable, Sendable {
 enum DropGeometry {
     static let islandSize = CGSize(width: 126.67, height: 37.33)
 
-    /// 定制：初始宽度略小于灵动岛（126.67 pt → 104 pt），说话出现文字后
-    /// 由 DropEngine 按文字长度平滑变长；高度与 Siri 原版一致。
+    /// The drop as it hangs under the island, measured off the iOS 27
+    /// capture: 170 x 126 pt, its top 4 pt below the screen's edge.
     static let top = 4.0
     static let bottom = 130.0
-    static let halfWidth = 52.0
-    static let size = CGSize(width: 104, height: 126)
+    static let halfWidth = 85.0
+    static let size = CGSize(width: 170, height: 126)
 
     /// How far down the drop and its light can reach under the island,
     /// with room for it to swell with a loud voice.

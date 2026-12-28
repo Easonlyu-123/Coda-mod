@@ -32,8 +32,6 @@ final class DropEngine {
         var request: (from: SiriGlassState, to: SiriGlassState)?
         /// Nothing left to animate: home, still, silent.
         var resting: Bool
-        /// 当前平滑后的半宽，供文字层约束宽度。
-        var halfWidth: Double = DropGeometry.halfWidth
     }
 
     // MARK: State
@@ -52,8 +50,6 @@ final class DropEngine {
 
     private var drive = VoiceDrive()
     private var speech = SpeechEnd()
-    /// 随识别文字平滑增长的半宽。
-    private var smoothHalfWidth = DropGeometry.halfWidth
     /// A change the drop made that the binding hasn't caught up with.
     private var awaiting: (from: SiriGlassState, to: SiriGlassState)?
 
@@ -76,16 +72,13 @@ final class DropEngine {
     // MARK: - One frame
 
     func frame(at date: Date, requested: SiriGlassState, audio: SiriGlassAudio, writable: Bool,
-               layout: Layout, backdrop: Double, targetHalfWidth: Double) -> Output {
+               layout: Layout, backdrop: Double) -> Output {
         if epoch == nil { epoch = date }
         let clock = max(date.timeIntervalSince(epoch!), 0)
         let dt = lastClock.map { min(max(clock - $0, 0), 0.1) } ?? 0
         lastClock = clock
-        smoothHalfWidth += (targetHalfWidth - smoothHalfWidth) * min(1, dt * 6.5)
 
         if case .file(let url, _) = audio.source { FileVoice.prepare(url) }
-        // The host's word, unless it is still catching up with a change
-        // the drop made itself.
         if let pending = awaiting, requested != pending.from || requested == pending.to { awaiting = nil }
         if awaiting == nil, requested != mode { apply(requested, at: clock, audio: audio) }
         if mode == .listening, audio != listeningTo {
@@ -98,7 +91,7 @@ final class DropEngine {
         let outline = frame.isVisible ? DropField(frame).outline() : []
         let home = dismissedAt.map { clock - $0 > Self.restAfterLeaving } ?? (summonedAt == nil)
         let resting = mode == .idle && home && drive.levels.loudness < 0.001
-        return Output(frame: frame, outline: outline, request: request, resting: resting, halfWidth: smoothHalfWidth)
+        return Output(frame: frame, outline: outline, request: request, resting: resting)
     }
 
     /// Leaving the screen: the microphone goes off and the drop goes home
@@ -240,7 +233,7 @@ final class DropEngine {
         // it hangs from its top, so it grows downward and outward and the
         // island never shows through; the orb swells about its middle.
         let breath = 1 + 0.006 * sin(clock * 2 * .pi * 0.38)
-        let settledHalfW = smoothHalfWidth * (1 + 0.034 * level) * breath * concentrate
+        let settledHalfW = DropGeometry.halfWidth * (1 + 0.034 * level) * breath * concentrate
         let settledHalfH = (DropGeometry.bottom - DropGeometry.top) / 2 * (1 + 0.028 * level) * breath * concentrate
         let seedHalfW = 16.0, seedHalfH = 13.0
 

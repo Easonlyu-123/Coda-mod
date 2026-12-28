@@ -22,9 +22,6 @@ struct DropView: View {
     let binding: Binding<SiriGlassState>?
     let fixed: SiriGlassState
     let audio: SiriGlassAudio
-    /// 识别文字与期望半宽：文字出现后水滴会平滑变长。
-    let transcript: String
-    let targetHalfWidth: Double
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -32,7 +29,6 @@ struct DropView: View {
     /// True once the drop is home and still: the timeline stops ticking.
     @State private var resting = true
     @State private var window: WindowMetrics?
-    @State private var currentHalfWidth = DropGeometry.halfWidth
 
     private var requested: SiriGlassState { binding?.wrappedValue ?? fixed }
 
@@ -61,8 +57,7 @@ struct DropView: View {
         let space = layout(in: proxy)
         let backdrop = placement == .orb ? (colorScheme == .light ? 1.0 : 0.35) : 0
         let out = engine.frame(at: date, requested: requested, audio: audio, writable: binding != nil,
-                               layout: space.layout, backdrop: backdrop,
-                               targetHalfWidth: targetHalfWidth)
+                               layout: space.layout, backdrop: backdrop)
         let _ = commit(out)
         ZStack(alignment: .topLeading) {
             if placement == .orb {
@@ -72,17 +67,6 @@ struct DropView: View {
             Rectangle()
                 .fill(.white)
                 .colorEffect(out.frame.shader)
-            if !transcript.isEmpty {
-                Text(transcript)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .shadow(color: .black.opacity(0.65), radius: 4, y: 1)
-                    .frame(width: max(76, CGFloat(currentHalfWidth) * 2 - 24))
-                    .position(x: space.size.width / 2, y: DropGeometry.top + (DropGeometry.bottom - DropGeometry.top) * 0.72)
-                    .opacity(out.frame.isVisible ? 1 : 0)
-            }
         }
         .frame(width: space.size.width, height: space.size.height)
         .offset(space.offset)
@@ -117,10 +101,6 @@ struct DropView: View {
         if out.resting != resting {
             let now = out.resting
             DispatchQueue.main.async { resting = now }
-        }
-        if abs(out.halfWidth - currentHalfWidth) > 0.5 {
-            let width = out.halfWidth
-            DispatchQueue.main.async { currentHalfWidth = width }
         }
     }
 }
