@@ -12,6 +12,8 @@ final class VoiceSearchController: ObservableObject {
     @Published private(set) var transcript = ""
     @Published private(set) var statusMessage = ""
     @Published private(set) var audioLevel: CGFloat = 0
+    /// 把同一个麦克风缓冲区送给 Siri 液态玻璃球，驱动红绿声波。
+    let voiceFeed = SiriGlassAudio.Feed()
 
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
     private let audioEngine = AVAudioEngine()
@@ -99,6 +101,7 @@ final class VoiceSearchController: ObservableObject {
             let format = inputNode.outputFormat(forBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 request.append(buffer)
+                self?.voiceFeed.send(buffer)
                 guard let self else { return }
                 let level = Self.rmsLevel(buffer)
                 Task { @MainActor in
@@ -232,154 +235,6 @@ struct VoiceSearchLongPressInjector: UIViewRepresentable {
             let expanded = CGPoint(x: width - width / 6, y: centerY)
             return hypot(point.x - expanded.x, point.y - expanded.y) <= 32
         }
-    }
-}
-
-/// 从灵动岛原位膨胀出的新 Siri 胶囊球：顶部与灵动岛齐平，上黑下液态玻璃，红绿声波随人声起伏。
-struct VoiceSearchSiriPanel: View {
-    @ObservedObject var controller: VoiceSearchController
-    let isPresented: Bool
-    let onCancel: () -> Void
-
-    var body: some View {
-        GeometryReader { geo in
-            let panelWidth = min(geo.size.width - 24, 460)
-            let panelHeight = min(panelWidth * 0.62, 276)
-            // 灵动岛顶部约在安全区上方 48pt 处；面板从这里向下、向两侧膨胀。
-            let islandTop = max(8, geo.safeAreaInsets.top - 48)
-
-            ZStack(alignment: .top) {
-                if isPresented {
-                    Color.black.opacity(0.16)
-                        .ignoresSafeArea()
-                        .onTapGesture(perform: onCancel)
-                        .transition(.opacity)
-                }
-                siriOrb(width: panelWidth, height: panelHeight, top: islandTop)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(.spring(response: 0.42, dampingFraction: 0.78), value: isPresented)
-        }
-        .allowsHitTesting(isPresented)
-    }
-
-    @ViewBuilder
-    private func siriOrb(width: CGFloat, height: CGFloat, top: CGFloat) -> some View {
-        let expanded = isPresented
-        // 折叠时收回到灵动岛的宽高（约 125×37），顶部保持不动。
-        let scaleX: CGFloat = expanded ? 1 : 125 / width
-        let scaleY: CGFloat = expanded ? 1 : 37 / height
-        orbContent(width: width, height: height)
-            .frame(width: width, height: height)
-            .scaleEffect(x: scaleX, y: scaleY, anchor: .top)
-            .opacity(expanded ? 1 : 0.001)
-            .offset(y: top)
-            .animation(.spring(response: 0.46, dampingFraction: 0.78), value: expanded)
-    }
-
-    @ViewBuilder
-    private func orbContent(width: CGFloat, height: CGFloat) -> some View {
-        let shape = Capsule(style: .continuous)
-        liquidGlassShape(shape)
-            .overlay {
-                // 黑色只覆盖上半部分并平滑淡出，下半部分保留完整的液态玻璃折射与高光。
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.28),
-                        .init(color: Color.black.opacity(0.82), location: 0.42),
-                        .init(color: Color.black.opacity(0.0), location: 0.62)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .allowsHitTesting(false)
-            }
-            .overlay {
-                VStack(spacing: 0) {
-                    Spacer(minLength: height * 0.10)
-                    SiriWaveformView(
-                        audioLevel: controller.audioLevel,
-                        isListening: controller.isListening
-                    )
-                    .frame(width: width * 0.72, height: 54)
-                    Spacer(minLength: height * 0.04)
-
-                    Text(controller.transcript.isEmpty ? controller.statusMessage : controller.transcript)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .padding(.horizontal, width * 0.14)
-                        .shadow(color: .black.opacity(0.55), radius: 6, y: 1)
-                    Spacer(minLength: 0)
-                }
-                .frame(width: width, height: height)
-                .allowsHitTesting(false)
-            }
-            .frame(width: width, height: height)
-            .clipShape(shape)
-    }
-
-    /// 底层是真正的 iOS 26 液态玻璃，不用整片磨砂材质，也不把黑色铺满整个球。
-    @ViewBuilder
-    private func liquidGlassShape(_ shape: Capsule) -> some View {
-        let base = shape.fill(Color.white.opacity(0.05))
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            base.glassEffect(.regular, in: shape)
-        } else {
-            base.background(.ultraThinMaterial).clipShape(shape)
-        }
-        #else
-        base.background(.ultraThinMaterial).clipShape(shape)
-        #endif
-    }
-}
-
-/// 新版 Siri 风格的红绿渐变声波：幅度由麦克风实时 RMS 电平驱动，30fps 平滑起伏。
-private struct SiriWaveformView: View {
-    let audioLevel: CGFloat
-    let isListening: Bool
-    private let barCount = 21
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-            let phase = timeline.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 3) {
-                ForEach(0..<barCount, id: \.self) { index in
-                    Capsule()
-                        .fill(barColor(index))
-                        .frame(width: 4, height: barHeight(index, phase: phase))
-                }
-            }
-            .frame(height: 54)
-        }
-    }
-
-    private func barHeight(_ index: Int, phase: Double) -> CGFloat {
-        let position = CGFloat(index) / CGFloat(barCount - 1)
-        let envelope = sin(position * CGFloat.pi)
-        let angle = Double(position) * 6.5 + phase * 4.0
-        let wave = (sin(angle) + 1) * 0.5
-        let energyBase: CGFloat = isListening ? 0.22 : 0.08
-        let energy = energyBase + (isListening ? audioLevel * 0.78 : 0)
-        let wobble = 0.45 + 0.55 * CGFloat(wave)
-        let amplitude = 38 * energy
-        let peak = 6 + amplitude * wobble
-        let height = 6 + peak * envelope
-        return height
-    }
-
-    /// 左红 → 中橙黄 → 右绿，接近新版 Siri 的红绿声波配色。
-    private func barColor(_ index: Int) -> Color {
-        let t = CGFloat(index) / CGFloat(barCount - 1)
-        if t <= 0.5 {
-            let k = t * 2
-            return Color(red: 1.0, green: 0.24 + 0.56 * k, blue: 0.30 - 0.12 * k)
-        }
-        let k = (t - 0.5) * 2
-        return Color(red: 1.0 - 0.78 * k, green: 0.80 + 0.14 * k, blue: 0.18 + 0.28 * k)
     }
 }
 #endif

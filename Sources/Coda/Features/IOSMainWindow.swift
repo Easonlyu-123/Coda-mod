@@ -897,11 +897,8 @@ public struct IOSMainWindow: View {
                 .allowsHitTesting(false)
             }
             .overlay {
-                VoiceSearchSiriPanel(
-                    controller: voiceSearch,
-                    isPresented: voiceSearch.isPanelVisible
-                ) {
-                    voiceSearch.stop(commit: false)
+                if #available(iOS 17.0, *) {
+                    VoiceSiriDrop(controller: voiceSearch, audio: .feed(voiceSearch.voiceFeed))
                 }
             }
             #endif
