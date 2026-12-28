@@ -324,6 +324,7 @@ final class DropEngine {
 }
 
 /// A value easing from one level to another over `thinkTime`.
+@available(iOS 17.0, *)
 struct Ramp: Equatable {
     var from = 0.0
     var to = 0.0

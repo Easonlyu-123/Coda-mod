@@ -14,6 +14,7 @@ import AVFoundation
 import os
 
 @MainActor
+@available(iOS 17.0, *)
 final class MicListener {
     let stream = VoiceStream()
     private var running: Running?
