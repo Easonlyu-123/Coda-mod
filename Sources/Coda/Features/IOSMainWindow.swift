@@ -1163,16 +1163,15 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏中，
-    /// `person.crop.circle` 这类分层符号默认按 palette 渲染，圆背景不跟随
-    /// foregroundStyle，看起来「我的」永远不变红；强制 monochrome 后整个
-    /// 图标按选中状态使用主题色。
+    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏会把 `person.crop.circle`
+    /// 这类分层符号强制按 palette 渲染，且图标始终使用 .fill 变体；只给一层
+    /// foregroundStyle 时圆形背景仍保持默认黑白，看起来「我的」永远不变红。
+    /// 用 .palette 显式给两层都上同一着色，整个图标便随选中状态变为主题色。
     private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool) -> some View {
-        Label(title, systemImage: systemImage)
-            .symbolRenderingMode(.monochrome)
-            .foregroundStyle(
-                isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.65))
-            )
+        let color = isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.65))
+        return Label(title, systemImage: systemImage)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(color, color)
     }
     #endif
 
