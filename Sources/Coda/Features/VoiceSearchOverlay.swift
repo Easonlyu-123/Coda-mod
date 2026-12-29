@@ -21,6 +21,9 @@ final class VoiceSearchController: ObservableObject {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var onFinish: ((String) -> Void)?
+    /// 保证每次唤起的液滴都能完整走完「滴落 → 膨胀」再收回。
+    private var summonedAt: Date?
+    private var dismissWorkItem: DispatchWorkItem?
 
     /// 去掉「播放」「搜一下」等口语前缀，保留真正的搜索词。
     static func cleanQuery(_ raw: String) -> String {
@@ -44,10 +47,13 @@ final class VoiceSearchController: ObservableObject {
 
     func start(onFinish: @escaping (String) -> Void) {
         guard !isPanelVisible else { return }
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
         self.onFinish = onFinish
         transcript = ""
         statusMessage = "正在聆听…"
         isPanelVisible = true
+        summonedAt = Date()
         siriState = .listening
 
         guard recognizer?.isAvailable == true else {
@@ -79,7 +85,23 @@ final class VoiceSearchController: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         isListening = false
         isPanelVisible = false
-        siriState = .idle
+        let summonTime = summonedAt
+        summonedAt = nil
+        // 松手过快时不要立刻把液滴收回去，留足约 0.85 秒让它完整滴落、膨胀后再退回灵动岛。
+        dismissWorkItem?.cancel()
+        let remaining = summonTime.map { max(0, 0.85 - Date().timeIntervalSince($0)) } ?? 0
+        if remaining > 0.01 {
+            let work = DispatchWorkItem { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.summonedAt == nil else { return }
+                    self.siriState = .idle
+                }
+            }
+            dismissWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+        } else {
+            siriState = .idle
+        }
 
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let handler = onFinish

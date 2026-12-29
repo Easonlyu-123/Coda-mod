@@ -1109,14 +1109,14 @@ public struct IOSMainWindow: View {
             Tab(value: .home) {
                 tabStack(.home) { HomeView() }
             } label: {
-                iosTabLabel("推荐", systemImage: "house", isSelected: selectedTab == .home)
+                iosTabLabel("推荐", systemImage: "house")
             }
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
                 // iOS 26 会自动给 TabView 图标套 .fill 变体，圆形图标会变成实心；
                 // 显式还原为 .none 变体，保留原来的线性 person.crop.circle 外观。
-                iosTabLabel("我的", systemImage: "person.crop.circle", isSelected: selectedTab == .library)
+                iosTabLabel("我的", systemImage: "person.crop.circle")
                     .environment(\.symbolVariants, .none)
             }
             // `.search` role 让系统把搜索渲染为与左侧选中圆球同级的独立
@@ -1166,15 +1166,13 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏中，`person.crop.circle`
-    /// 这类分层符号默认按 palette 渲染；配合 .monochrome（以及「我的」单独的
-    /// symbolVariants = .none）让整个图标随选中状态变为主题色，同时保留原样式。
-    private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool) -> some View {
+    /// 不在 label 闭包里捕获 selectedTab 自行上色：iOS 26 会缓存 Tab 的标签视图，
+    /// 拖动时看着会着色、松手选中后却仍沿用旧缓存颜色。改为交给系统 TabView 的
+    /// tint 状态着色；配合 .monochrome 和「我的」的 symbolVariants = .none，
+    /// 既能保留原线性图标外观，又能在选中稳定后可靠地保持主题色。
+    private func iosTabLabel(_ title: String, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(
-                isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.65))
-            )
     }
     #endif
 

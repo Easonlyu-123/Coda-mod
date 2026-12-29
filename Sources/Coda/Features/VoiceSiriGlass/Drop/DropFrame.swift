@@ -109,7 +109,7 @@ struct DropField {
 
     /// The outline, as `count` points round a point inside it: for each
     /// direction, the outermost place the field crosses zero.
-    func outline(count: Int = 180) -> [CGPoint] {
+    func outline(count: Int = 108) -> [CGPoint] {
         let centre = CGPoint(x: drop.x, y: drop.y)
         // Inside both the island and the bead while it hangs from the
         // island (the island's foot); otherwise the bead's middle.
@@ -126,7 +126,7 @@ struct DropField {
             CGPoint(x: centre.x + (island.x + island.z - drop.x + 4) * scale, y: centre.y + (island.y + island.w - drop.y + 4) * scale),
         ]
         let reach = corners.map { hypot($0.x - origin.x, $0.y - origin.y) }.max()! + neck * scale + 4
-        let steps = 40
+        let steps = 24
         var points: [CGPoint] = []
         points.reserveCapacity(count)
         for i in 0..<count {
@@ -139,7 +139,7 @@ struct DropField {
                 if distance(at: at(r)) < 0 { lastInside = r }
             }
             var lo = lastInside, hi = min(lastInside + reach / Double(steps), reach)
-            for _ in 0..<14 {
+            for _ in 0..<10 {
                 let mid = (lo + hi) / 2
                 if distance(at: at(mid)) < 0 { lo = mid } else { hi = mid }
             }

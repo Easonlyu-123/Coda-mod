@@ -35,7 +35,9 @@ struct DropView: View {
     var body: some View {
         let paused = resting && requested == .idle
         GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: nil, paused: paused)) { context in
+            // 锁到 60fps：ProMotion 120Hz 下逐帧重建玻璃轮廓与 Metal 滤镜开销偏高，
+            // 60fps 对液滴与声波已足够顺滑，可显著降低偶发掉帧。
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: paused)) { context in
                 drop(at: context.date, in: proxy)
             }
         }
