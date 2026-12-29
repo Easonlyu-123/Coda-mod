@@ -18,6 +18,8 @@ final class VoiceSearchController: ObservableObject {
 
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
     private let audioEngine = AVAudioEngine()
+    /// 音频会话切换与引擎启动放在独立后台队列，避免阻塞主线程导致 Siri 动画卡顿。
+    private static let audioQueue = DispatchQueue(label: "coda.voice.audio", qos: .userInitiated)
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var onFinish: ((String) -> Void)?
@@ -112,45 +114,69 @@ final class VoiceSearchController: ObservableObject {
     }
 
     private func beginRecording() {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        // 正在播放音乐时，AVAudioSession 类别切换与 AVAudioEngine 启动可能
+        // 阻塞主线程两三秒，导致 Siri 液滴刚出现的那段动画被整个跳过。
+        // 这些耗时操作全部放到后台队列，主线程只负责状态与动画。
+        let recognizer = self.recognizer
+        let engine = self.audioEngine
+        let feed = self.voiceFeed
+        Self.audioQueue.async { [weak self] in
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
 
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.shouldReportPartialResults = true
-            recognitionRequest = request
+                let request = SFSpeechAudioBufferRecognitionRequest()
+                request.shouldReportPartialResults = true
 
-            let inputNode = audioEngine.inputNode
-            let format = inputNode.outputFormat(forBus: 0)
-            // 保持 tap 轻量：识别与 SiriGlass 波形共用同一路缓冲，
-            // 不再每 10ms 向主线程派发额外的电平更新，避免动画掉帧。
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-                request.append(buffer)
-                self?.voiceFeed.send(buffer)
-            }
-            audioEngine.prepare()
-            try audioEngine.start()
-            isListening = true
+                let inputNode = engine.inputNode
+                let format = inputNode.outputFormat(forBus: 0)
+                // 保持 tap 轻量：识别与 SiriGlass 波形共用同一路缓冲，
+                // 不再每 10ms 向主线程派发额外的电平更新，避免动画掉帧。
+                inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                    request.append(buffer)
+                    feed.send(buffer)
+                }
+                engine.prepare()
+                try engine.start()
 
-            recognitionTask = recognizer?.recognitionTask(with: request) { [weak self] result, error in
                 Task { @MainActor in
-                    guard let self, self.isPanelVisible else { return }
-                    if let result {
-                        self.transcript = result.bestTranscription.formattedString
-                        self.statusMessage = result.isFinal ? "已识别" : "正在聆听…"
-                        if result.isFinal {
-                            self.stop(commit: true)
+                    guard let self else { return }
+                    // 后台启动期间用户已经松手：立即清理，不留麦克风占用。
+                    guard self.isPanelVisible else {
+                        if engine.isRunning {
+                            engine.stop()
+                            engine.inputNode.removeTap(onBus: 0)
                         }
-                    } else if error != nil {
-                        self.statusMessage = self.transcript.isEmpty ? "没有听清，请再试一次" : "已识别"
-                        self.stop(commit: !self.transcript.isEmpty)
+                        request.endAudio()
+                        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                        return
+                    }
+                    self.recognitionRequest = request
+                    self.isListening = true
+                    self.recognitionTask = recognizer?.recognitionTask(with: request) { [weak self] result, error in
+                        Task { @MainActor in
+                            guard let self, self.isPanelVisible else { return }
+                            if let result {
+                                self.transcript = result.bestTranscription.formattedString
+                                self.statusMessage = result.isFinal ? "已识别" : "正在聆听…"
+                                if result.isFinal {
+                                    self.stop(commit: true)
+                                }
+                            } else if error != nil {
+                                self.statusMessage = self.transcript.isEmpty ? "没有听清，请再试一次" : "已识别"
+                                self.stop(commit: !self.transcript.isEmpty)
+                            }
+                        }
                     }
                 }
+            } catch {
+                Task { @MainActor in
+                    guard let self, self.isPanelVisible else { return }
+                    self.statusMessage = "无法启动麦克风，请检查权限"
+                    self.stop(commit: false)
+                }
             }
-        } catch {
-            statusMessage = "无法启动麦克风，请检查权限"
-            stop(commit: false)
         }
     }
 

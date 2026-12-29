@@ -912,6 +912,9 @@ public struct IOSMainWindow: View {
             .overlay {
                 if #available(iOS 17.0, *) {
                     Color.clear.siriGlass($voiceSearch.siriState, audio: .feed(voiceSearch.voiceFeed))
+                        .onAppear {
+                            DispatchQueue.main.async { DropFrame.warmUp() }
+                        }
                 }
             }
             #endif

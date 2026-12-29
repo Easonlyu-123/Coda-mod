@@ -36,6 +36,19 @@ struct DropFrame: Equatable {
 
     @MainActor private static let library = ShaderLibrary.bundle(.module)
 
+    /// 主界面出现时提前解析 Metal shader，避免首次长按唤起液滴时的加载开销。
+    @MainActor static func warmUp() {
+        _ = Shader(function: ShaderFunction(library: library, name: "siriGlassDrop"), arguments: [
+            .float4(0, 0, 1, 1),
+            .float4(0, 0, 1, 1),
+            .float4(2, 0, 1, 0),
+            .float4(0, 0, 0, 0),
+            .float4(0, 0, 0, 0),
+            .float4(0, 0, 0, 0),
+            .float4(0, 0, 1, 0),
+        ])
+    }
+
     @MainActor var shader: Shader {
         Shader(function: ShaderFunction(library: Self.library, name: "siriGlassDrop"), arguments: [
             .float4(Float(island.minX), Float(island.minY), Float(island.width), Float(island.height)),

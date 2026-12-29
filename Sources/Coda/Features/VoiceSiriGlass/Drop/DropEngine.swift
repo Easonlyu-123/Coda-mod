@@ -46,7 +46,12 @@ final class DropEngine {
     private var swirl = 0.0
 
     private var epoch: Date?
-    private var lastClock: Double?
+    /// 墙钟参考值，只用来算「这一帧相对上一帧实际过了多久」。
+    private var wallClock: Double = 0
+    /// 动画时钟：正常帧率下与真实时间一致；主线程被音频会话切换或渲染管线
+    /// 编译阻塞时，单帧最多推进 1/30 秒，液滴从卡住的位置继续滴落，而不是
+    /// 因墙钟跳变直接跳过整段弹簧动画、瞬间弹出成最终形态。
+    private var clock: Double = 0
 
     private var drive = VoiceDrive()
     private var speech = SpeechEnd()
@@ -74,9 +79,10 @@ final class DropEngine {
     func frame(at date: Date, requested: SiriGlassState, audio: SiriGlassAudio, writable: Bool,
                layout: Layout, backdrop: Double) -> Output {
         if epoch == nil { epoch = date }
-        let clock = max(date.timeIntervalSince(epoch!), 0)
-        let dt = lastClock.map { min(max(clock - $0, 0), 0.1) } ?? 0
-        lastClock = clock
+        let raw = max(date.timeIntervalSince(epoch!), 0)
+        let dt = min(max(raw - wallClock, 0), 1.0 / 30)
+        wallClock = raw
+        clock += dt
 
         if case .file(let url, _) = audio.source { FileVoice.prepare(url) }
         if let pending = awaiting, requested != pending.from || requested == pending.to { awaiting = nil }
