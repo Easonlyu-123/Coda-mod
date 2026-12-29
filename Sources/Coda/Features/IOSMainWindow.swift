@@ -823,6 +823,8 @@ public struct IOSMainWindow: View {
     @State private var tabSearchQuery = ""
     @State private var tabSearchPresented = false
     @State private var voiceAutoplay = false
+    /// 语音搜歌期间抑制系统搜索框与键盘弹出，识别完成后直接展示结果。
+    @State private var voiceSearchActive = false
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
@@ -891,7 +893,18 @@ public struct IOSMainWindow: View {
             .overlay {
                 VoiceSearchLongPressInjector(
                     onPressStart: { startVoiceSearch() },
-                    onPressEnd: { voiceSearch.stop(commit: true) }
+                    onPressEnd: {
+                        voiceSearch.stop(commit: true)
+                        // 语音提交完成、过渡动画结束后再恢复系统搜索框行为。
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            voiceSearchActive = false
+                        }
+                    },
+                    onSearchTap: {
+                        if selectedTab == .search, !tabSearchPresented, !voiceSearchActive {
+                            tabSearchPresented = true
+                        }
+                    }
                 )
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
@@ -910,13 +923,27 @@ public struct IOSMainWindow: View {
         var tabBinding = $selectedTab
         var presentedBinding = $tabSearchPresented
         var autoplayBinding = $voiceAutoplay
+        // 先收起可能已经弹出的键盘，并阻止长按同时触发的搜索圆球点击把搜索框再拉起来。
+        voiceSearchActive = true
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil, from: nil, for: nil
+        )
         voiceSearch.start { spoken in
             let cleaned = VoiceSearchController.cleanQuery(spoken)
             guard !cleaned.isEmpty else { return }
             autoplayBinding.wrappedValue = VoiceSearchController.isPlayCommand(spoken)
             queryBinding.wrappedValue = cleaned
             tabBinding.wrappedValue = .search
-            presentedBinding.wrappedValue = true
+            // 不呈现 .searchable 搜索框：SearchView 由 systemQuery 变化直接加载结果，
+            // 因此说完话立即搜索，不会弹出键盘等用户点确认。
+            presentedBinding.wrappedValue = false
+            DispatchQueue.main.async {
+                UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder),
+                    to: nil, from: nil, for: nil
+                )
+            }
         }
     }
     #endif
@@ -1115,7 +1142,7 @@ public struct IOSMainWindow: View {
         )
         .onChange(of: selectedTab) { newValue in
             if newValue == .search {
-                tabSearchPresented = true
+                if !voiceSearchActive { tabSearchPresented = true }
             } else {
                 lastNonSearchTab = newValue
                 tabSearchPresented = false
@@ -1130,7 +1157,7 @@ public struct IOSMainWindow: View {
                         to: nil, from: nil, for: nil
                     )
                 }
-            } else if selectedTab == .search {
+            } else if selectedTab == .search, !voiceSearchActive {
                 selectedTab = lastNonSearchTab
             }
         }

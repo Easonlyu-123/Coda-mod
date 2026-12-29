@@ -219,8 +219,9 @@ final class DropEngine {
         // it lands with some weight and settles. It lengthens first and
         // fills out a beat later, so mid-drip it is a round-bottomed
         // teardrop rather than a box.
-        let drip = Self.spring(since, delay: 0.0, frequency: 2.3, damping: 0.78)
-        let lengthen = Self.spring(since, delay: 0.03, frequency: 2.0, damping: 0.62)
+        // 更软的阻尼与略高频率，让 Drop 从灵动岛冒出时有明显回弹与 Q 弹感。
+        let drip = Self.spring(since, delay: 0.0, frequency: 2.8, damping: 0.45)
+        let lengthen = Self.spring(since, delay: 0.03, frequency: 2.5, damping: 0.38)
         let fill = Self.fill(since)
 
         // Back in: a small swell, then a quick pull home.
@@ -232,9 +233,9 @@ final class DropEngine {
         // Listening, it breathes and swells with the voice. Under the island
         // it hangs from its top, so it grows downward and outward and the
         // island never shows through; the orb swells about its middle.
-        let breath = 1 + 0.006 * sin(clock * 2 * .pi * 0.38)
-        let settledHalfW = DropGeometry.halfWidth * (1 + 0.034 * level) * breath * concentrate
-        let settledHalfH = (DropGeometry.bottom - DropGeometry.top) / 2 * (1 + 0.028 * level) * breath * concentrate
+        let breath = 1 + 0.008 * sin(clock * 2 * .pi * 0.38)
+        let settledHalfW = DropGeometry.halfWidth * (1 + 0.06 * level) * breath * concentrate
+        let settledHalfH = (DropGeometry.bottom - DropGeometry.top) / 2 * (1 + 0.05 * level) * breath * concentrate
         let seedHalfW = 16.0, seedHalfH = 13.0
 
         let kDrip = drip * leave, kLength = lengthen * leave, kFill = fill * leave
@@ -283,9 +284,10 @@ final class DropEngine {
         // voice. Thinking, they settle into one steady lens of light that
         // swirls slowly round itself.
         let lv = drive.levels
-        let a1 = Self.mix(2.8 + 11.0 * Double(lv.low), 7.5, thinking)
-        let a2 = Self.mix(1.7 + 7.0 * Double(lv.mid), 3.0, thinking)
-        let a3 = Self.mix(1.1 + 5.0 * Double(lv.high), 1.8, thinking)
+        // 放大三频段在语音下的波幅，让正常说话时红绿光波起伏更明显。
+        let a1 = Self.mix(3.2 + 20.0 * Double(lv.low), 9.0, thinking)
+        let a2 = Self.mix(2.0 + 13.0 * Double(lv.mid), 3.8, thinking)
+        let a3 = Self.mix(1.3 + 9.0 * Double(lv.high), 2.2, thinking)
         f.amps = SIMD4(Float(a1 * ignite), Float(a2 * ignite), Float(a3 * ignite), Float(level * (1 - thinking)))
         let p = drive.phases + VoiceDrive.restSpeed * 1.6 * swirl
         func wrap(_ x: Double) -> Float { Float(x.truncatingRemainder(dividingBy: 2 * .pi)) }
@@ -297,14 +299,14 @@ final class DropEngine {
     // MARK: - Curves
 
     /// How full the bead is `t` seconds after it was summoned.
-    nonisolated static func fill(_ t: Double) -> Double { spring(t, delay: 0.09, frequency: 1.7, damping: 0.6) }
+    nonisolated static func fill(_ t: Double) -> Double { spring(t, delay: 0.08, frequency: 2.1, damping: 0.42) }
 
     /// 1 while out, through a small swell, to 0 home, `t` seconds after it
     /// was sent away.
     nonisolated static func leave(_ t: Double) -> Double {
         let u = t / leaveTime
         guard u < 1 else { return 0 }
-        let puff = 0.035 * sin(min(u / 0.28, 1) * .pi)
+        let puff = 0.065 * sin(min(u / 0.28, 1) * .pi)
         return (1 + puff) * (1 - easeInOut(min(max((u - 0.12) / 0.88, 0), 1)))
     }
 

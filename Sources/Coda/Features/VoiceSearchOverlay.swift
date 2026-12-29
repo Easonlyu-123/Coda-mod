@@ -158,9 +158,11 @@ final class VoiceSearchController: ObservableObject {
 struct VoiceSearchLongPressInjector: UIViewRepresentable {
     let onPressStart: () -> Void
     let onPressEnd: () -> Void
+    /// 语音搜歌后搜索框处于隐藏态，此时短按搜索圆球需要重新唤起输入框。
+    let onSearchTap: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onPressStart: onPressStart, onPressEnd: onPressEnd)
+        Coordinator(onPressStart: onPressStart, onPressEnd: onPressEnd, onSearchTap: onSearchTap)
     }
 
     func makeUIView(context: Context) -> UIView {
@@ -181,6 +183,14 @@ struct VoiceSearchLongPressInjector: UIViewRepresentable {
             gesture.delaysTouchesBegan = false
             gesture.delegate = context.coordinator
             window.addGestureRecognizer(gesture)
+            let tap = UITapGestureRecognizer(
+                target: context.coordinator,
+                action: #selector(Coordinator.handleTap(_:))
+            )
+            tap.cancelsTouchesInView = false
+            tap.delegate = context.coordinator
+            window.addGestureRecognizer(tap)
+            context.coordinator.installedTap = tap
             context.coordinator.installedGesture = gesture
             context.coordinator.installedWindow = window
         }
@@ -190,12 +200,17 @@ struct VoiceSearchLongPressInjector: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.onPressStart = onPressStart
         context.coordinator.onPressEnd = onPressEnd
+        context.coordinator.onSearchTap = onSearchTap
     }
 
     static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
         if let gesture = coordinator.installedGesture {
             coordinator.installedWindow?.removeGestureRecognizer(gesture)
         }
+        if let tap = coordinator.installedTap {
+            coordinator.installedWindow?.removeGestureRecognizer(tap)
+        }
+        coordinator.installedTap = nil
         coordinator.installedGesture = nil
         coordinator.installedWindow = nil
     }
@@ -203,12 +218,15 @@ struct VoiceSearchLongPressInjector: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onPressStart: () -> Void
         var onPressEnd: () -> Void
+        var onSearchTap: () -> Void
         weak var installedWindow: UIWindow?
         weak var installedGesture: UILongPressGestureRecognizer?
+        weak var installedTap: UITapGestureRecognizer?
 
-        init(onPressStart: @escaping () -> Void, onPressEnd: @escaping () -> Void) {
+        init(onPressStart: @escaping () -> Void, onPressEnd: @escaping () -> Void, onSearchTap: @escaping () -> Void) {
             self.onPressStart = onPressStart
             self.onPressEnd = onPressEnd
+            self.onSearchTap = onSearchTap
         }
 
         @objc func handle(_ gesture: UILongPressGestureRecognizer) {
@@ -220,6 +238,13 @@ struct VoiceSearchLongPressInjector: UIViewRepresentable {
             case .ended, .cancelled: onPressEnd()
             default: break
             }
+        }
+
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard let window = installedWindow else { return }
+            let point = gesture.location(in: window)
+            guard Self.isSearchButtonArea(point, in: window) else { return }
+            onSearchTap()
         }
 
         func gestureRecognizer(

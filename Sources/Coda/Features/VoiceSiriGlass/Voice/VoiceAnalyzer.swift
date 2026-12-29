@@ -53,9 +53,9 @@ final class VoiceAnalyzer: @unchecked Sendable {
         let db = 20 * log10(max(rms, 1e-7))
         peak = max(db, peak - 6 * Float(elapsed))
         peak = max(peak, -32)                       // never chase the noise floor
-        let gate = Self.smooth(-54, -42, db)        // a quiet room stays calm
+        let gate = Self.smooth(-58, -45, db)        // a quiet room stays calm
         let norm = min(max((db - (peak - 22)) / 22, 0), 1)
-        let level = pow(norm, 1.15) * gate
+        let level = pow(norm, 0.85) * gate
 
         // Where the energy sits: lows are vowels' body, highs are consonants.
         for i in 0..<n { windowed[i] = i < count ? samples[i] * window[i] : 0 }
@@ -90,7 +90,7 @@ final class VoiceAnalyzer: @unchecked Sendable {
         }
         let low = band(80, 400), mid = band(400, 2_000), high = band(2_000, 6_000)
         let total = low + mid + high + 1e-12
-        func share(_ e: Float) -> Float { min(level * (0.45 + 1.65 * e / total), 1) }
+        func share(_ e: Float) -> Float { min(level * (0.55 + 1.9 * e / total), 1) }
         return SiriGlassLevels(loudness: level, low: share(low), mid: share(mid), high: share(high))
     }
 
@@ -114,10 +114,10 @@ struct VoiceDrive: Sendable, Equatable {
 
     mutating func advance(toward raw: SiriGlassLevels, dt: Double) {
         guard dt > 0 else { return }
-        levels.loudness = Self.follow(levels.loudness, raw.loudness, dt, rise: 0.035, fall: 0.16)
-        levels.low = Self.follow(levels.low, raw.low, dt, rise: 0.05, fall: 0.22)
-        levels.mid = Self.follow(levels.mid, raw.mid, dt, rise: 0.04, fall: 0.18)
-        levels.high = Self.follow(levels.high, raw.high, dt, rise: 0.03, fall: 0.14)
+        levels.loudness = Self.follow(levels.loudness, raw.loudness, dt, rise: 0.025, fall: 0.14)
+        levels.low = Self.follow(levels.low, raw.low, dt, rise: 0.035, fall: 0.20)
+        levels.mid = Self.follow(levels.mid, raw.mid, dt, rise: 0.03, fall: 0.16)
+        levels.high = Self.follow(levels.high, raw.high, dt, rise: 0.025, fall: 0.13)
         phases += (Self.restSpeed + Self.voiceSpeed * Double(levels.loudness)) * dt
     }
 

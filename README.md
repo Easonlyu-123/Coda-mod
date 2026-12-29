@@ -14,7 +14,7 @@
 
 6. **播放页「…」菜单项可点开**（`Sources/Coda/Features/Player/NowPlayingView.swift`）：iOS 26/27 下 SwiftUI `Menu` 在全屏播放页内存在命中测试异常（菜单能弹出、按压有动画却不执行动作），改用 UIKit 原生 `UIMenu` / `UIAction` 呈现与上游一致的原生浮层菜单，保留播放控制、歌词来源、歌词时间微调、睡眠定时、前往专辑/歌手、分享、下载、复制链接等全部条目且各项均可正常触发。
 
-7. **长按搜索圆球语音搜歌（新 Siri 灵动岛液态玻璃）**（`Sources/Coda/Features/VoiceSearchOverlay.swift`、`Sources/Coda/Features/VoiceSiriGlass/`、`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Sources/iOS&iPadOS/Config/Info.plist`）：长按底部搜索键 0.4 秒，直接按 [haplollc/SiriGlass](https://github.com/haplollc/SiriGlass)（MIT License，© Haplo LLC）原版样式从灵动岛倾倒出 iOS 26 液态玻璃球，上半黑色、下半液态玻璃，红绿等彩色 Siri 声波按人声三频段实时起伏，不做额外视觉定制；仅将语音识别的麦克风音频流通过 `.feed` 送入玻璃球，松手后把识别词填入搜索框并展示结果，以「播放」开头的指令自动播放首条匹配歌曲。短按仍保持普通搜索行为，并新增麦克风与语音识别权限说明。同时修复「我的」标签因分层 SF Symbol palette 渲染而不随选中着色的问题（强制 `.monochrome`）。
+7. **长按搜索圆球语音搜歌（新 Siri 灵动岛液态玻璃）**（`Sources/Coda/Features/VoiceSearchOverlay.swift`、`Sources/Coda/Features/VoiceSiriGlass/`、`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Sources/iOS&iPadOS/Config/Info.plist`）：长按底部搜索键 0.4 秒，直接按 [haplollc/SiriGlass](https://github.com/haplollc/SiriGlass)（MIT License，© Haplo LLC）原版样式从灵动岛倾倒出 iOS 26 液态玻璃球，上半黑色、下半液态玻璃，红绿等彩色 Siri 声波按人声三频段实时起伏，不做额外视觉定制；仅将语音识别的麦克风音频流通过 `.feed` 送入玻璃球，松手后立即以识别词直接展示搜索结果、不弹出系统搜索框与键盘，以「播放」开头的指令自动播放首条匹配歌曲。按真机反馈微调了三频段声波幅度与 Drop 出现时的弹簧回弹手感。短按仍保持普通搜索行为，并新增麦克风与语音识别权限说明。同时修复「我的」标签因分层 SF Symbol palette 渲染而不随选中着色的问题（强制 `.monochrome`）。
 
 ## 打包
 
@@ -234,3 +234,4 @@
 | [pdone/lx-music-source](https://github.com/pdone/lx-music-source)                                                                                                                                                                                           | 洛雪音源解析接口                        |
 
 Coda 以 [AGPL-3.0-or-later](LICENSE) 发布；部分改编文件保留原许可证，并在文件头以 `SPDX-License-Identifier` 标明。
+
