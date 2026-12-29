@@ -130,15 +130,10 @@ final class DropEngine {
         }
     }
 
-    /// Out of the island. Called back while still on its way home, it
-    /// carries on from the size it has rather than starting over.
+    /// Out of the island. Always starts from the small bead so every summon
+    /// has the same drip-then-swell motion, even on rapid repeat presses.
     private func summon(at now: Double) {
-        var since = 0.0
-        if let dismissedAt, let summonedAt, now - dismissedAt < Self.leaveTime {
-            let current = Self.fill(now - summonedAt) * Self.leave(now - dismissedAt)
-            while since < 0.6 && Self.fill(since) < current { since += 0.005 }
-        }
-        summonedAt = now - since
+        summonedAt = now
         dismissedAt = nil
         UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.9)
     }
@@ -219,9 +214,10 @@ final class DropEngine {
         // it lands with some weight and settles. It lengthens first and
         // fills out a beat later, so mid-drip it is a round-bottomed
         // teardrop rather than a box.
-        // 更软的阻尼与略高频率，让 Drop 从灵动岛冒出时有明显回弹与 Q 弹感。
-        let drip = Self.spring(since, delay: 0.0, frequency: 2.8, damping: 0.45)
-        let lengthen = Self.spring(since, delay: 0.03, frequency: 2.5, damping: 0.38)
+        // 先让小液滴从灵动岛底部慢慢滴落、拉出液颈，再逐渐膨胀成球，
+        // 阻尼保留轻微回弹但不夸张，复现 iOS 27 新 Siri 的衔接节奏。
+        let drip = Self.spring(since, delay: 0.0, frequency: 1.8, damping: 0.72)
+        let lengthen = Self.spring(since, delay: 0.10, frequency: 1.6, damping: 0.66)
         let fill = Self.fill(since)
 
         // Back in: a small swell, then a quick pull home.
@@ -233,7 +229,7 @@ final class DropEngine {
         // Listening, it breathes and swells with the voice. Under the island
         // it hangs from its top, so it grows downward and outward and the
         // island never shows through; the orb swells about its middle.
-        let breath = 1 + 0.008 * sin(clock * 2 * .pi * 0.38)
+        let breath = 1 + 0.006 * sin(clock * 2 * .pi * 0.38)
         let settledHalfW = DropGeometry.halfWidth * (1 + 0.06 * level) * breath * concentrate
         let settledHalfH = (DropGeometry.bottom - DropGeometry.top) / 2 * (1 + 0.05 * level) * breath * concentrate
         let seedHalfW = 16.0, seedHalfH = 13.0
@@ -298,15 +294,16 @@ final class DropEngine {
 
     // MARK: - Curves
 
-    /// How full the bead is `t` seconds after it was summoned.
-    nonisolated static func fill(_ t: Double) -> Double { spring(t, delay: 0.08, frequency: 2.1, damping: 0.42) }
+    /// How full the bead is `t` seconds after it was summoned: starts later
+    /// than the drip so the drop first emerges small from the island.
+    nonisolated static func fill(_ t: Double) -> Double { spring(t, delay: 0.18, frequency: 1.45, damping: 0.65) }
 
     /// 1 while out, through a small swell, to 0 home, `t` seconds after it
     /// was sent away.
     nonisolated static func leave(_ t: Double) -> Double {
         let u = t / leaveTime
         guard u < 1 else { return 0 }
-        let puff = 0.065 * sin(min(u / 0.28, 1) * .pi)
+        let puff = 0.035 * sin(min(u / 0.28, 1) * .pi)
         return (1 + puff) * (1 - easeInOut(min(max((u - 0.12) / 0.88, 0), 1)))
     }
 

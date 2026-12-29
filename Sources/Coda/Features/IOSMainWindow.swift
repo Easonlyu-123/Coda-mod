@@ -1114,7 +1114,10 @@ public struct IOSMainWindow: View {
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
+                // iOS 26 会自动给 TabView 图标套 .fill 变体，圆形图标会变成实心；
+                // 显式还原为 .none 变体，保留原来的线性 person.crop.circle 外观。
                 iosTabLabel("我的", systemImage: "person.crop.circle", isSelected: selectedTab == .library)
+                    .environment(\.symbolVariants, .none)
             }
             // `.search` role 让系统把搜索渲染为与左侧选中圆球同级的独立
             // 液态玻璃圆球（位于 bottomAccessory 胶囊之外）：iOS 27 展开态
@@ -1163,15 +1166,15 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏会把 `person.crop.circle`
-    /// 这类分层符号强制按 palette 渲染，且图标始终使用 .fill 变体；只给一层
-    /// foregroundStyle 时圆形背景仍保持默认黑白，看起来「我的」永远不变红。
-    /// 用 .palette 显式给两层都上同一着色，整个图标便随选中状态变为主题色。
+    /// 显式给标签着色：iOS 26/27 的 Liquid Glass 标签栏中，`person.crop.circle`
+    /// 这类分层符号默认按 palette 渲染；配合 .monochrome（以及「我的」单独的
+    /// symbolVariants = .none）让整个图标随选中状态变为主题色，同时保留原样式。
     private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool) -> some View {
-        let color = isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.65))
-        return Label(title, systemImage: systemImage)
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(color, color)
+        Label(title, systemImage: systemImage)
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(
+                isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.65))
+            )
     }
     #endif
 

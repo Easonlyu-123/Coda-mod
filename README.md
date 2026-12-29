@@ -14,7 +14,7 @@
 
 6. **播放页「…」菜单项可点开**（`Sources/Coda/Features/Player/NowPlayingView.swift`）：iOS 26/27 下 SwiftUI `Menu` 在全屏播放页内存在命中测试异常（菜单能弹出、按压有动画却不执行动作），改用 UIKit 原生 `UIMenu` / `UIAction` 呈现与上游一致的原生浮层菜单，保留播放控制、歌词来源、歌词时间微调、睡眠定时、前往专辑/歌手、分享、下载、复制链接等全部条目且各项均可正常触发。
 
-7. **长按搜索圆球语音搜歌（新 Siri 灵动岛液态玻璃）**（`Sources/Coda/Features/VoiceSearchOverlay.swift`、`Sources/Coda/Features/VoiceSiriGlass/`、`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Sources/iOS&iPadOS/Config/Info.plist`）：长按底部搜索键 0.4 秒，直接按 [haplollc/SiriGlass](https://github.com/haplollc/SiriGlass)（MIT License，© Haplo LLC）原版样式从灵动岛倾倒出 iOS 26 液态玻璃球，上半黑色、下半液态玻璃，红绿等彩色 Siri 声波按人声三频段实时起伏，不做额外视觉定制；仅将语音识别的麦克风音频流通过 `.feed` 送入玻璃球，松手后立即以识别词直接展示搜索结果、不弹出系统搜索框与键盘，以「播放」开头的指令自动播放首条匹配歌曲。按真机反馈微调了三频段声波幅度与 Drop 出现时的弹簧回弹手感。短按仍保持普通搜索行为，并新增麦克风与语音识别权限说明。同时修复「我的」标签因 iOS 26 强制以 .fill + palette 渲染分层 SF Symbol 而不随选中着色的问题（显式为 palette 的两层同时指定主题色）。
+7. **长按搜索圆球语音搜歌（新 Siri 灵动岛液态玻璃）**（`Sources/Coda/Features/VoiceSearchOverlay.swift`、`Sources/Coda/Features/VoiceSiriGlass/`、`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Sources/iOS&iPadOS/Config/Info.plist`）：长按底部搜索键 0.4 秒，直接按 [haplollc/SiriGlass](https://github.com/haplollc/SiriGlass)（MIT License，© Haplo LLC）原版样式从灵动岛倾倒出 iOS 26 液态玻璃球，上半黑色、下半液态玻璃，红绿等彩色 Siri 声波按人声三频段实时起伏，不做额外视觉定制；仅将语音识别的麦克风音频流通过 `.feed` 送入玻璃球，松手后立即以识别词直接展示搜索结果、不弹出系统搜索框与键盘，以「播放」开头的指令自动播放首条匹配歌曲。按真机反馈微调了三频段声波幅度与颜色浓度、把 Drop 出场节奏调成先从小液滴慢慢滴落再逐渐变大，并保持每次唤起一致；麦克风 tap 保持轻量，不为动画额外的主线程电平派发。短按仍保持普通搜索行为，并新增麦克风与语音识别权限说明。同时修复「我的」标签选中不着色：iOS 26 会自动把 TabView 图标套 `.fill` 变体且分层符号按 palette 渲染，通过 `.monochrome` + `.environment(\.symbolVariants, .none)` 保留原来的线性 `person.crop.circle` 外观并随选中变为主题色。
 
 ## 打包
 

@@ -11,7 +11,6 @@ final class VoiceSearchController: ObservableObject {
     @Published private(set) var isListening = false
     @Published private(set) var transcript = ""
     @Published private(set) var statusMessage = ""
-    @Published private(set) var audioLevel: CGFloat = 0
     /// 新 Siri 液态玻璃球的状态，驱动 .siriGlass 修饰器。
     @Published var siriState: SiriGlassState = .idle
     /// 把同一个麦克风缓冲区送给 Siri 液态玻璃球，驱动红绿声波。
@@ -80,7 +79,6 @@ final class VoiceSearchController: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         isListening = false
         isPanelVisible = false
-        audioLevel = 0
         siriState = .idle
 
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -103,15 +101,11 @@ final class VoiceSearchController: ObservableObject {
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
+            // 保持 tap 轻量：识别与 SiriGlass 波形共用同一路缓冲，
+            // 不再每 10ms 向主线程派发额外的电平更新，避免动画掉帧。
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 request.append(buffer)
                 self?.voiceFeed.send(buffer)
-                guard let self else { return }
-                let level = Self.rmsLevel(buffer)
-                Task { @MainActor in
-                    // 快起慢落，让波形跟真实人声起伏而不是匀速摆动。
-                    self.audioLevel = min(1, max(level, self.audioLevel * 0.78))
-                }
             }
             audioEngine.prepare()
             try audioEngine.start()
@@ -138,19 +132,6 @@ final class VoiceSearchController: ObservableObject {
         }
     }
 
-    /// 计算麦克风缓冲区的 RMS 电平并归一化到 0...1，用于驱动 Siri 波形。
-    private static func rmsLevel(_ buffer: AVAudioPCMBuffer) -> CGFloat {
-        guard let channelData = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
-        let count = Int(buffer.frameLength)
-        let samples = channelData[0]
-        var sum: Float = 0
-        for i in 0..<count {
-            let sample = samples[i]
-            sum += sample * sample
-        }
-        let rms = sqrt(sum / Float(count))
-        return CGFloat(min(1, max(0, (rms - 0.004) * 9)))
-    }
 }
 
 /// 把长按手势装到 window 上而不是覆盖视图：不会拦截系统搜索圆球的普通点击，

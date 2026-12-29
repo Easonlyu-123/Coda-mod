@@ -117,8 +117,8 @@ static float3 sgLobes(float y, SGStrands s, float edgeWidth, float fill) {
     float3 thick = smoothstep(0.6, 7.0, a);
     float3 inside = 1.0 - smoothstep(a - edgeWidth, a + edgeWidth, dy);
     float3 r = dy / (a + edgeWidth);
-    float3 body = inside * (0.62 - 0.22 * r * r) * (0.62 + 0.38 * thick);
-    return body * fill * float3(1.0, 0.72, 0.52);
+    float3 body = inside * (0.78 - 0.18 * r * r) * (0.70 + 0.30 * thick);
+    return body * fill * float3(1.0, 0.78, 0.62);
 }
 
 /// The prism: seven wavelengths, red to violet.
@@ -132,11 +132,12 @@ constant float3 kSpectrum[7] = {
     float3(0.30, 0.20, 1.00),
 };
 
-/// The lobes' own tints: a warm one, a cool one and a white one.
+/// The lobes' own tints: a saturated warm red/orange, a vivid green/cyan,
+/// and a bright lilac, closer to the deeper new Siri light.
 constant float3 kTint[3] = {
-    float3(1.00, 0.70, 0.62),
-    float3(0.58, 0.80, 1.00),
-    float3(0.92, 0.90, 1.00),
+    float3(1.00, 0.32, 0.24),
+    float3(0.20, 0.95, 0.52),
+    float3(0.86, 0.72, 1.00),
 };
 
 // ── Painting over the glass ─────────────────────────────────
@@ -263,8 +264,8 @@ static inline void sgGlow(thread SGLayer &l, float3 c) {
         float3 outside = max(abs(y - s.c) - a, 0.0);
         float haloWidth = 6.0 + 4.0 * level;
         float3 h3 = exp(-outside / haloWidth);
-        float halo = (h3.x + h3.y + h3.z) / 3.0 * (0.08 + 0.20 * level) * taper;
-        sgGlow(l, halo * (y < 0.0 ? float3(0.42, 0.48, 0.60) : float3(0.95, 0.93, 0.92)));
+        float halo = (h3.x + h3.y + h3.z) / 3.0 * (0.05 + 0.12 * level) * taper;
+        sgGlow(l, halo * (y < 0.0 ? float3(0.38, 0.44, 0.58) : float3(0.90, 0.86, 0.86)));
 
         // Lobes through a prism: a white core, edges spread into a spectrum.
         float edgeWidth = 1.1 + 0.35 * level;
@@ -282,8 +283,11 @@ static inline void sgGlow(thread SGLayer &l, float3 c) {
         beam /= weights;
         // Thinking: the gathered light breathes.
         beam *= mix(1.0, 1.08 + 0.22 * sin(time * 4.2), think);
-        beam = 1.0 - exp(-beam * 1.2);
-        sgGlow(l, beam * taper);
+        beam = 1.0 - exp(-beam * 1.9);
+        // 压暗光波下方的玻璃，让红绿颜色更浓、不被浅色背景冲淡。
+        float beamStrength = saturate(max(beam.r, max(beam.g, beam.b)));
+        sgDim(l, 1.0 - 0.30 * beamStrength * taper);
+        sgGlow(l, beam * taper * 1.25);
     }
 
     // On a light backdrop, the rim shades inward so the silhouette reads.
