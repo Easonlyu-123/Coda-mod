@@ -1583,11 +1583,21 @@ final class PlayerService: ObservableObject {
             unavailableOffline(track, generation: generation)
             return
         }
-        let resolved = resolveHighestFirst
+        var resolved = resolveHighestFirst
             ? highestSource
             : await resolveSource(for: track, excluding: attemptedUnblockSources, onFailure: { sourceError = $0 })
         guard generation == resolveGeneration else { return }
         if let resolved { attemptedUnblockSources.formUnion(resolved.attemptedUnblockSources) }
+
+        // 一轮音源全空时，清掉短时失败记忆并完整重试一次：洛雪摘取服务偶发
+        // 抖动往往只持续一两秒，直接报「无法播放」会让同一首歌时好时坏。
+        if resolved == nil && !Task.isCancelled {
+            await UnblockFailureMemory.shared.removeAll()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard generation == resolveGeneration else { return }
+            resolved = await resolveSource(for: track, excluding: [], onFailure: { sourceError = $0 })
+            if let resolved { attemptedUnblockSources.formUnion(resolved.attemptedUnblockSources) }
+        }
 
         guard let resolved else {
             consecutiveFailures += 1

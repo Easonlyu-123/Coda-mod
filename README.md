@@ -10,7 +10,7 @@
 
 4. **底部液态玻璃栏对齐 Apple Music**（`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/GlassTabBar.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Tests/CodaCoreTests/AppleMusicChromeLayoutTests.swift`）：搜索使用系统 `.search` role 并与左侧选中圆球同级（位于 `tabViewBottomAccessory` 胶囊之外），展开态三枚按钮合在同一条液态玻璃 Dock 中；向下滚动收起后变成左侧选中圆球 + 中间迷你播放条 + 右侧独立搜索圆球，迷你播放条与系统标签栏共用液态玻璃表面；搜索页由系统搜索框驱动结果，点搜索圆球即程序化激活搜索并自动弹出键盘、取消后回到原标签；且「推荐 / 我的」按选中状态显式设置主题色标签，修复 iOS 26/27 下「我的」选中不变红；收起态播放按钮加圆形高光、封面加细描边；新增搜索置底的纯逻辑测试。
 
-5. **播放偶发失败与加载缓慢的稳健性修复**（`Sources/Coda/Core/Player/Unblock/AudioSourceHTTPClient.swift`、`Sources/Coda/Core/Player/Unblock/UnblockResolver.swift`、`Sources/Coda/Core/Player/PlayerService.swift`、`Tests/CodaCoreTests/AudioSourceRetryTests.swift`）：音源请求对 408/429/5xx 与超时/断线自动重试一次；HEAD 探活只淘汰确定失效的 404/410，不再把需要播放 Referer 的 403 直链误判为死链；放宽按序取链超时预算并缩短失败记忆；平台直链下载失败时也允许救援换源一次，全部音源穷尽后才报播放错误；新增重试判定与探活判定的逻辑测试。
+5. **播放偶发失败与加载缓慢的稳健性修复**（`Sources/Coda/Core/Player/Unblock/AudioSourceHTTPClient.swift`、`Sources/Coda/Core/Player/Unblock/LXMusicUnblockSource.swift`、`Sources/Coda/Core/Player/Unblock/UnblockResolver.swift`、`Sources/Coda/Core/Player/PlayerService.swift`、`Tests/CodaCoreTests/AudioSourceRetryTests.swift`）：音源请求对 408/429/5xx 与超时/断线自动重试一次；HEAD 探活只淘汰确定失效的 404/410，不再把需要播放 Referer 的 403 直链误判为死链；洛雪摘取服务整轮失败后短暂退避并换档位再试一次，平台失败记忆缩短到 8 秒，全部音源一轮全空时清除失败记忆并完整重试一次再提示无法播放；平台直链下载失败时也允许救援换源一次；新增重试判定与探活判定的逻辑测试。
 
 6. **播放页「…」菜单项可点开**（`Sources/Coda/Features/Player/NowPlayingView.swift`）：iOS 26/27 下 SwiftUI `Menu` 在全屏播放页内存在命中测试异常（菜单能弹出、按压有动画却不执行动作），改用 UIKit 原生 `UIMenu` / `UIAction` 呈现与上游一致的原生浮层菜单，保留播放控制、歌词来源、歌词时间微调、睡眠定时、前往专辑/歌手、分享、下载、复制链接等全部条目且各项均可正常触发。
 

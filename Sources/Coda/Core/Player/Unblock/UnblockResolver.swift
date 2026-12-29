@@ -181,7 +181,9 @@ enum UnblockResolver {
 /// rate limits or timeouts, and they must stay first in line on every try.
 actor UnblockFailureMemory {
     static let shared = UnblockFailureMemory()
-    static let lifetime: TimeInterval = 20
+    /// Short enough that a transient gateway miss doesn't lock a platform
+    /// out while a retry could still succeed.
+    static let lifetime: TimeInterval = 8
 
     private struct Key: Hashable {
         let source: AudioSourceID

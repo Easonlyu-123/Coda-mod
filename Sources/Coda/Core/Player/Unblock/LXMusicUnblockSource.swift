@@ -67,14 +67,23 @@ struct LXMusicUnblockSource: UnblockSource {
     func resolve(_ query: UnblockQuery, quality: AudioQuality) async throws -> UnblockStream? {
         let level = Self.level(for: quality)
         var lastError: Error?
-        for endpoint in endpoints {
-            do {
-                guard let songID = try await songID(for: endpoint.platform, query: query) else { continue }
-                if let stream = try await resolve(endpoint, songID: songID, level: level, query: query) {
-                    return stream
+        // 摘取服务偶发 503 / 超时；完整跑完一轮后短暂退避再换较低档位重试一次，
+        // 避免一次瞬时网关抖动就判定整首歌无法播放。
+        for pass in 0..<2 {
+            if pass > 0 {
+                try await Task.sleep(nanoseconds: 350_000_000)
+                guard !Task.isCancelled else { return nil }
+            }
+            let passLevel = pass == 0 ? level : (level == "standard" ? "exhigh" : "standard")
+            for endpoint in endpoints {
+                do {
+                    guard let songID = try await songID(for: endpoint.platform, query: query) else { continue }
+                    if let stream = try await resolve(endpoint, songID: songID, level: passLevel, query: query) {
+                        return stream
+                    }
+                } catch {
+                    lastError = error
                 }
-            } catch {
-                lastError = error
             }
         }
         if let lastError { throw lastError }
