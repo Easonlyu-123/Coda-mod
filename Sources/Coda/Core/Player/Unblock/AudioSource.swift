@@ -52,7 +52,7 @@ enum AudioSourceID: Hashable, Sendable {
 
     var platform: MusicProvider? {
         switch self {
-        case .pyncmd, .lxMusic: return nil
+        case .pyncmd, .lxMusic, .custom: return nil
         case .netease: return .netease
         case .qq: return .qq
         case .kugou: return .kugou

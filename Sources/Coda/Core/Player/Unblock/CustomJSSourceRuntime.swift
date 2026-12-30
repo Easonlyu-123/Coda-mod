@@ -61,6 +61,8 @@ final class CustomJSSourceRuntime {
 
     // MARK: - 公开接口
 
+    static let shared = CustomJSSourceRuntime()
+
     /// 脚本头部信息（@name / @description / @version）。
     struct ScriptInfo {
         var name: String?
@@ -70,7 +72,9 @@ final class CustomJSSourceRuntime {
 
     static func scriptInfo(_ script: String) -> ScriptInfo {
         let info = parseScriptInfo(script)
-        return ScriptInfo(name: info["name"], description: info["description"], version: info["version"])
+        return ScriptInfo(name: info["name"] as? String,
+                          description: info["description"] as? String,
+                          version: info["version"] as? String)
     }
 
     /// 按洛雪 JS 自定义音源契约取播放直链。保持 `lx.on(EVENT_NAMES.request)`、

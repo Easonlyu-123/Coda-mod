@@ -199,7 +199,7 @@ private struct CustomJSSourceEditor: View {
                     Text("JS 脚本")
                 } footer: {
                     Text(importError ?? "粘贴洛雪格式 JS 音源代码，或从文件导入 .js 脚本。")
-                        .foregroundStyle(importError == nil ? .secondary : .red)
+                        .foregroundStyle(importError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.red))
                 }
                 Section {
                     Button {
