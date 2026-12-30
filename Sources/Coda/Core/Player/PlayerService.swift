@@ -845,9 +845,14 @@ final class PlayerService: ObservableObject {
             var external: ResolvedAudioSource?
             if let sourceID = currentUnblockSourceID {
                 // A gray track switches tiers on the source that is serving it.
+                var excluded = Set(AudioSourceID.allCases)
+                for entry in CustomJSSourceStore.snapshot().sources {
+                    excluded.insert(.custom(entry.id))
+                }
+                excluded.remove(sourceID)
                 let resolution = await UnblockResolver.resolve(
                     track, quality: settings.preferredPlaybackQuality,
-                    excluding: Set(AudioSourceID.allCases).subtracting([sourceID]))
+                    excluding: excluded)
                 guard !Task.isCancelled, generation == resolveGeneration,
                       currentTrack?.id == track.id, scope == offlineAccountScope else { return }
                 guard let resolved = resolution.source else {

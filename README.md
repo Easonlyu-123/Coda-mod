@@ -16,6 +16,8 @@
 
 7. **长按搜索圆球语音搜歌（新 Siri 灵动岛液态玻璃）**（`Sources/Coda/Features/VoiceSearchOverlay.swift`、`Sources/Coda/Features/VoiceSiriGlass/`、`Sources/Coda/Features/IOSMainWindow.swift`、`Sources/Coda/Features/Pages/SearchView.swift`、`Sources/iOS&iPadOS/Config/Info.plist`）：长按底部搜索键 0.4 秒，直接按 [haplollc/SiriGlass](https://github.com/haplollc/SiriGlass)（MIT License，© Haplo LLC）原版样式从灵动岛倾倒出 iOS 26 液态玻璃球，上半黑色、下半液态玻璃，红绿等彩色 Siri 声波按人声三频段实时起伏，不做额外视觉定制；仅将语音识别的麦克风音频流通过 `.feed` 送入玻璃球，松手后立即以识别词直接展示搜索结果、不弹出系统搜索框与键盘，以「播放」开头的指令自动播放首条匹配歌曲。按真机反馈微调了三频段声波幅度与颜色浓度、把 Drop 出场节奏调成先从小液滴慢慢滴落再逐渐变大，保证最短可见 0.85 秒以完整呈现动画；麦克风 tap 保持轻量，玻璃轮廓采样与帧率上限也做了优化；动画时钟改为按帧累计并限制单帧步长，避免音频会话切换或 shader 编译造成主线程短暂停顿时直接跳过整段滴落动画，同时把 AVAudioSession 切换与 AVAudioEngine 启动移出主线程并提前预热 shader，消除偶发「卡两三秒后瞬间弹出、没有动画」。短按仍保持普通搜索行为，并新增麦克风与语音识别权限说明。同时修复「我的」标签选中着色：iOS 26 会缓存标签视图并在选中稳定后以 `.fill` + `.palette` 覆盖外层前景色，导致拖动时变红、松手后又掉色；改为对图标内层显式着色、保留 `.symbolVariants(.none)` 的线性 `person.crop.circle` 外观，并以选中态作为视图 id 强制刷新缓存，拖动与松手后均稳定显示主题色。
 
+8. **「我的 → 设置」支持 JS 自定义音源与优先级选择**（`Sources/Coda/Core/Player/Unblock/CustomJSSourceStore.swift`、`Sources/Coda/Core/Player/Unblock/CustomJSSourceRuntime.swift`、`Sources/Coda/Core/Player/Unblock/AudioSource.swift`、`Sources/Coda/Core/Player/Unblock/UnblockResolver.swift`、`Sources/Coda/Features/Pages/CustomJSSourcesView.swift`、`Sources/Coda/Features/Pages/SettingsView.swift`）：可在设置中粘贴或从文件导入洛雪格式 JS 音源脚本（JavaScriptCore 执行，保持 `lx.on(EVENT_NAMES.request)` / `lx.request` / `musicUrl`、`music/url` 等原解析契约不变），支持启用/停用、编辑、删除与排序；可选择「优先自定义音源」或「优先软件自带音源」，多个自定义音源按列表顺序依次尝试，接入原有按序回退与全源重试流程。
+
 ## 打包
 
 推送到 `main` 或手动触发 **Export Unsigned IPA** 工作流，在 Actions 的 Artifacts 中下载未签名 IPA（自签安装）。

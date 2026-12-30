@@ -43,7 +43,16 @@ enum UnblockResolver {
     ) async -> Resolution {
         let query = UnblockQuery(track: track)
         let origin = AudioSourceID(platform: query.origin)
-        let usable = parallelSources.filter { $0.id != origin && !excluded.contains($0.id) }
+        let snapshot = CustomJSSourceStore.snapshot()
+        let customSources: [any UnblockSource] = snapshot.sources
+            .filter(\.enabled)
+            .map { CustomJSSourceAdapter(id: .custom($0.id), entry: $0) }
+        // 优先级决定自定义音源是在内置镜像（洛雪 / pyncmd）之前还是之后尝试；
+        // 多个自定义音源之间始终按用户设置的列表顺序依次尝试。
+        let candidates: [any UnblockSource] = snapshot.priority == .customFirst
+            ? customSources + parallelSources
+            : parallelSources + customSources
+        let usable = candidates.filter { $0.id != origin && !excluded.contains($0.id) }
         let ordered = await order(usable)
 
         var attempted = Set<AudioSourceID>()
@@ -67,21 +76,38 @@ enum UnblockResolver {
 
     /// The tiers the source serving a gray track offers, for the quality menu.
     static func qualityOptions(for track: Track, source id: AudioSourceID) async -> [AudioQualityOption] {
-        guard let source = (parallelSources + [lastSource]).first(where: { $0.id == id }) else { return [] }
+        let source: (any UnblockSource)?
+        switch id {
+        case .custom(let scriptID):
+            source = CustomJSSourceStore.snapshot().sources.first(where: { $0.id == scriptID })
+                .map { CustomJSSourceAdapter(id: id, entry: $0) }
+        default:
+            source = (parallelSources + [lastSource]).first(where: { $0.id == id })
+        }
+        guard let source else { return [] }
         let options = (try? await source.qualityOptions(UnblockQuery(track: track))) ?? []
         return AudioQualityOption.unified(options)
     }
 
-    /// Mirrors first, in listed order; then platforms with a saved account
-    /// before anonymous ones.
+    /// Mirrors (including custom JS sources) first, in listed order; then
+    /// platforms with a saved account before anonymous ones.
     private static func order(_ sources: [any UnblockSource]) async -> [any UnblockSource] {
         var signedIn: [any UnblockSource] = []
         var anonymous: [any UnblockSource] = []
+        var mirrors: [any UnblockSource] = []
         for source in sources {
-            if source.id.isMirror { continue }
+            if source.id.isMirror || isCustom(source.id) {
+                mirrors.append(source)
+                continue
+            }
             if await source.isSignedIn() { signedIn.append(source) } else { anonymous.append(source) }
         }
-        return sources.filter { $0.id.isMirror } + signedIn + anonymous
+        return mirrors + signedIn + anonymous
+    }
+
+    private static func isCustom(_ id: AudioSourceID) -> Bool {
+        if case .custom = id { return true }
+        return false
     }
 
     /// Try sources strictly in priority order. Unlike a parallel race, a
@@ -94,7 +120,7 @@ enum UnblockResolver {
         quality: AudioQuality
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
         var failed = Set<AudioSourceID>()
-        let deadline = Date().addingTimeInterval(totalTimeout)
+        let deadline = Date().addingTimeInterval(max(totalTimeout, Double(sources.count + 1) * 12))
         for source in sources {
             guard !Task.isCancelled, Date() < deadline else { break }
             let timeout = source.id == .lxMusic ? lxMusicTimeout : sourceTimeout
@@ -201,6 +227,7 @@ actor UnblockFailureMemory {
     }
 
     func rememberMiss(_ source: AudioSourceID, _ query: UnblockQuery) {
+        if case .custom = source { return }
         guard source != .lxMusic, source != .pyncmd else { return }
         let now = Date()
         if misses.count > 500 { misses = misses.filter { $0.value > now } }

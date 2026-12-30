@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.openDestination) private var openDestination
     @StateObject private var storageModel = StorageSpaceModel()
     @ObservedObject private var theme = CodaThemeManager.shared
+    @ObservedObject private var customSources = CustomJSSourceStore.shared
     @State private var pendingStorageDeletion: StorageItem?
     @State private var automaticCacheLimitMB: Int?
     @State private var showsDisclaimer = false
@@ -56,6 +57,22 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 #endif
+
+                Section("音源") {
+                    NavigationLink {
+                        CustomJSSourcesView()
+                    } label: {
+                        HStack {
+                            Label("自定义音源（JS）", systemImage: "doc.text")
+                            Spacer()
+                            Text(customSources.enabledSources.isEmpty
+                                 ? String(localized: "未添加")
+                                 : String(localized: "\(customSources.enabledSources.count) 个已启用"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .pageFormNavigationRow()
+                }
 
                 Section("主题") {
                     NavigationLink {

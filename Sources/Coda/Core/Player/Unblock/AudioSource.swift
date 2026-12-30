@@ -3,13 +3,43 @@ import Foundation
 /// Where a gray track's replacement audio can come from: the pyncmd mirror of
 /// NetEase, the LX Music parsing services, or one of the app's own platforms
 /// other than the track's own.
-enum AudioSourceID: String, CaseIterable, Hashable, Sendable {
+enum AudioSourceID: Hashable, Sendable {
     case pyncmd
-    case lxMusic = "lxmusic"
+    case lxMusic
     case netease
     case qq
     case kugou
     case qishui
+    /// 用户导入的洛雪格式 JS 自定义音源，关联值为 CustomJSSource.id。
+    case custom(String)
+
+    static let builtInCases: [AudioSourceID] = [.pyncmd, .lxMusic, .netease, .qq, .kugou, .qishui]
+
+    var rawValue: String {
+        switch self {
+        case .pyncmd: return "pyncmd"
+        case .lxMusic: return "lxmusic"
+        case .netease: return "netease"
+        case .qq: return "qq"
+        case .kugou: return "kugou"
+        case .qishui: return "qishui"
+        case .custom(let id): return "custom:\(id)"
+        }
+    }
+
+    init?(rawValue: String) {
+        switch rawValue {
+        case "pyncmd": self = .pyncmd
+        case "lxmusic": self = .lxMusic
+        case "netease": self = .netease
+        case "qq": self = .qq
+        case "kugou": self = .kugou
+        case "qishui": self = .qishui
+        default:
+            guard rawValue.hasPrefix("custom:") else { return nil }
+            self = .custom(String(rawValue.dropFirst("custom:".count)))
+        }
+    }
 
     init(platform: MusicProvider) {
         switch platform {
@@ -34,12 +64,40 @@ enum AudioSourceID: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .pyncmd: return "pyncmd"
         case .lxMusic: return "洛雪音源"
+        case .custom(let id):
+            if let data = UserDefaults.standard.data(forKey: CustomJSSourceStore.sourcesKey),
+               let list = try? JSONDecoder().decode([CustomJSSource].self, from: data),
+               let found = list.first(where: { $0.id == id }) { return found.name }
+            return "自定义音源"
         default: return platform?.name ?? rawValue
         }
     }
 
     /// Mirrors and parsing services: no account, tried before the platforms.
     var isMirror: Bool { platform == nil }
+}
+
+extension AudioSourceID: CaseIterable {
+    /// 只列出软件自带音源；自定义音源由用户数据动态提供。
+    static var allCases: [AudioSourceID] { builtInCases }
+}
+
+/// 把用户导入的 JS 脚本适配成统一音源协议。
+struct CustomJSSourceAdapter: UnblockSource {
+    let id: AudioSourceID
+    let entry: CustomJSSource
+
+    func isAvailable() async -> Bool { entry.enabled }
+    func isSignedIn() async -> Bool { false }
+
+    func resolve(_ query: UnblockQuery, quality: AudioQuality) async throws -> UnblockStream? {
+        guard let string = await CustomJSSourceRuntime.shared.resolveURL(
+            scriptID: entry.id, script: entry.script, query: query, quality: quality
+        ), let url = URL(string: string) else { return nil }
+        return UnblockStream(url: url, quality: nil)
+    }
+
+    func qualityOptions(_ query: UnblockQuery) async throws -> [AudioQualityOption] { [] }
 }
 
 /// A playable stream and the tier it actually serves, when known.
