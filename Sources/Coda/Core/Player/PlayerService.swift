@@ -1455,8 +1455,8 @@ final class PlayerService: ObservableObject {
                 do { data = try await NeteaseAPI.songURL(ids: [track.id], level: settings.preferredPlaybackQuality.rawValue).first }
                 catch {
                     onFailure?(error)
-                    // Without membership or rights, look for the song elsewhere.
-                    guard (error as? QishuiError)?.invitesUnblock == true else { return nil }
+                    // 汽水直链无论因何种原因失败，都继续走下面的多音源解析，
+                    // 不再因为错误类型不符合某个枚举就提前结束整条链。
                 }
             } else if isNetease || settings.alwaysHighestAudioQuality {
                 data = try? await NeteaseAPI.preferredSongURL(id: track.id,
@@ -1589,11 +1589,14 @@ final class PlayerService: ObservableObject {
         guard generation == resolveGeneration else { return }
         if let resolved { attemptedUnblockSources.formUnion(resolved.attemptedUnblockSources) }
 
-        // 一轮音源全空时，清掉短时失败记忆并完整重试一次：洛雪摘取服务偶发
-        // 抖动往往只持续一两秒，直接报「无法播放」会让同一首歌时好时坏。
-        if resolved == nil && !Task.isCancelled {
+        // 音源瞬时抖动很常见：整轮全空时清掉失败记忆与已试集合，换一批音源
+        // 再完整尝试，最多重试两轮（共三轮）。全部失败也只停在当前这首歌，
+        // 绝不自动跳到下一首，用户可点播放重试或主动切歌。
+        for retry in 1...2 where resolved == nil && !Task.isCancelled {
             await UnblockFailureMemory.shared.removeAll()
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            attemptedUnblockSources = []
+            skipPlatformDirectOnce = false
+            try? await Task.sleep(nanoseconds: UInt64(retry * 500_000_000))
             guard generation == resolveGeneration else { return }
             resolved = await resolveSource(for: track, excluding: [], onFailure: { sourceError = $0 })
             if let resolved { attemptedUnblockSources.formUnion(resolved.attemptedUnblockSources) }
@@ -1604,13 +1607,9 @@ final class PlayerService: ObservableObject {
             let reason = sourceError?.localizedDescription ?? track.playability(privilege: nil,
                                            isLoggedIn: AccountStore.shared.isLoggedIn,
                                            vipType: AccountStore.shared.vipType).reason
-            ToastCenter.shared.show(String(localized: "《\(track.name)》无法播放\(reason.map { "：\($0)" } ?? "")"))
-            guard isPlaying else { return }
-            if consecutiveFailures < 5 {
-                advanceToNext(userInitiated: false)
-            } else {
-                isPlaying = false
-            }
+            ToastCenter.shared.show(String(localized: "《\(track.name)》所有音源均无法播放\(reason.map { "：\($0)" } ?? "")，请稍后重试"))
+            isBuffering = false
+            isPlaying = false
             return
         }
 
@@ -1866,12 +1865,8 @@ final class PlayerService: ObservableObject {
     private func streamFallbackFailed() {
         isBuffering = false
         consecutiveFailures += 1
-        ToastCenter.shared.show(String(localized: "播放失败，已跳过"))
-        if consecutiveFailures < 5 {
-            advanceToNext(userInitiated: false)
-        } else {
-            isPlaying = false
-        }
+        ToastCenter.shared.show(String(localized: "播放失败，已尝试全部音源，请重试或手动切歌"))
+        isPlaying = false
     }
 
     // MARK: - Auto-advance pipeline (prefetch + transitions)

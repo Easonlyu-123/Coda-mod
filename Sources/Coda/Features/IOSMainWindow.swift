@@ -1117,10 +1117,12 @@ public struct IOSMainWindow: View {
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
-                // iOS 26 会自动给 TabView 图标套 .fill 变体，圆形图标会变成实心；
-                // 显式还原为 .none 变体，保留原来的线性 person.crop.circle 外观。
-                iosTabLabel("我的", systemImage: "person.crop.circle")
-                    .environment(\.symbolVariants, .none)
+                // iOS 26 会缓存标签视图并给 person.crop.circle 套 .fill + palette，
+                // 导致拖动时着色、松手选中后又掉色。显式给图标内层上色，
+                // 用 .symbolVariants(.none) 保留原来的线性外观，
+                // 再以选中态作为 id 强制刷新缓存。
+                iosTabLabel("我的", systemImage: "person.crop.circle",
+                            isSelected: selectedTab == .library)
             }
             // `.search` role 让系统把搜索渲染为与左侧选中圆球同级的独立
             // 液态玻璃圆球（位于 bottomAccessory 胶囊之外）：iOS 27 展开态
@@ -1169,13 +1171,28 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 不在 label 闭包里捕获 selectedTab 自行上色：iOS 26 会缓存 Tab 的标签视图，
-    /// 拖动时看着会着色、松手选中后却仍沿用旧缓存颜色。改为交给系统 TabView 的
-    /// tint 状态着色；配合 .monochrome 和「我的」的 symbolVariants = .none，
-    /// 既能保留原线性图标外观，又能在选中稳定后可靠地保持主题色。
-    private func iosTabLabel(_ title: String, systemImage: String) -> some View {
-        Label(title, systemImage: systemImage)
-            .symbolRenderingMode(.monochrome)
+    /// 「推荐」仍沿用系统 tint 着色；「我的」因 iOS 26 会缓存标签视图、并在
+    /// 选中稳定后以 palette 覆盖外层前景色，需要把着色直接写到图标内层，
+    /// 并用选中态作为视图 id 强制刷新，保证拖动和松手后都稳定显示主题色。
+    @ViewBuilder
+    private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool? = nil) -> some View {
+        if let isSelected {
+            let color = isSelected
+                ? AnyShapeStyle(Theme.accent)
+                : AnyShapeStyle(.primary.opacity(0.65))
+            Label {
+                Text(title).foregroundStyle(color)
+            } icon: {
+                Image(systemName: systemImage)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(color)
+            }
+            .environment(\.symbolVariants, .none)
+            .id("\(systemImage)-\(isSelected)")
+        } else {
+            Label(title, systemImage: systemImage)
+                .symbolRenderingMode(.monochrome)
+        }
     }
     #endif
 
