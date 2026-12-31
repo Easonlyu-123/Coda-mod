@@ -73,6 +73,12 @@ enum AudioSourceID: Hashable, Sendable {
         }
     }
 
+    /// 设置页统一排序列表中的类型标记。
+    var isCustom: Bool {
+        if case .custom = self { return true }
+        return false
+    }
+
     /// Mirrors and parsing services: no account, tried before the platforms.
     var isMirror: Bool { platform == nil }
 }
@@ -131,24 +137,51 @@ struct UnblockQuery: Sendable, Hashable {
     let durationMS: Int
     /// The NetEase song ID when the track itself comes from NetEase.
     let neteaseID: Int?
+    /// 原平台歌曲标识（网易数字 ID / QQ songmid / 酷狗 hash / 汽水 trackID）。
+    /// 洛雪格式 JS 音源依赖该字段生成签名与取链，不能用歌名模糊匹配代替。
+    let platformID: String?
+    /// QQ 音乐 media_mid（部分洛雪音源取链需要）。
+    let qqMediaMid: String?
 
     init(track: Track) {
-        let platform = track.platformSong.map { MusicProvider(rawValue: $0.source.rawValue) ?? .netease } ?? .netease
+        let song = track.platformSong
+        let platform = song.map { MusicProvider(rawValue: $0.source.rawValue) ?? .netease } ?? .netease
         origin = platform
         title = track.name
         artists = track.artists.map(\.name).filter { !$0.isEmpty }
         album = track.album.name
         durationMS = track.durationMS
         neteaseID = platform == .netease && track.id > 0 ? track.id : nil
+        if let song {
+            switch song.source {
+            case .netease: platformID = song.id > 0 ? String(song.id) : nil
+            case .qq: platformID = song.qqMid ?? (song.id > 0 ? String(song.id) : nil)
+            case .kugou: platformID = song.kugouHash ?? song.kugouAlbumAudioId
+            case .qishui: platformID = song.qishui?.trackID
+            }
+            qqMediaMid = song.qqMediaMid
+        } else {
+            platformID = track.id > 0 ? String(track.id) : nil
+            qqMediaMid = nil
+        }
     }
 
-    init(origin: MusicProvider, title: String, artists: [String], album: String, durationMS: Int, neteaseID: Int? = nil) {
+    init(origin: MusicProvider, title: String, artists: [String], album: String, durationMS: Int,
+         neteaseID: Int? = nil, platformID: String? = nil, qqMediaMid: String? = nil) {
         self.origin = origin
         self.title = title
         self.artists = artists
         self.album = album
         self.durationMS = durationMS
         self.neteaseID = neteaseID
+        self.platformID = platformID ?? neteaseID.map(String.init)
+        self.qqMediaMid = qqMediaMid
+    }
+
+    /// 洛雪 `musicInfo` 的主 ID：优先原平台 songmid/hash，再回退网易 ID。
+    var primaryID: String? {
+        if let platformID, !platformID.isEmpty { return platformID }
+        return neteaseID.map(String.init)
     }
 
     var keyword: String {

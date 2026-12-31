@@ -515,6 +515,7 @@ final class PlayerService: ObservableObject {
 
     func pause() {
         fmLoadID = nil
+        AudioSourceAttemptTracker.shared.invalidate()
         cancelQishuiFeedLoad()
         if let resolution = trackResolution, resolution.generation == resolveGeneration {
             resolveGeneration += 1
@@ -1103,6 +1104,7 @@ final class PlayerService: ObservableObject {
         // No platform gate here: a track from another platform resolves
         // through its own platform in resolveAndLoad.
         fmLoadID = nil
+        AudioSourceAttemptTracker.shared.invalidate()
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
         PlatformMusicAPI.shared.restore(track)
@@ -1194,6 +1196,8 @@ final class PlayerService: ObservableObject {
                                 localLease: OfflinePlaybackLease? = nil,
                                 skipsLocalCopies: Bool = false,
                                 resumeAt: TimeInterval = 0) async {
+        let preToken = AudioSourceAttemptTracker.shared.begin()
+        defer { AudioSourceAttemptTracker.shared.end(token: preToken) }
         // A song the user added from a file on this phone has no platform
         // address: play the copy in the app's local music folder directly,
         // and never spend a network request on it.
@@ -1356,41 +1360,64 @@ final class PlayerService: ObservableObject {
         requiresActivePlayback: Bool = false,
         resumeAt: TimeInterval = 0
     ) async -> Bool {
-        guard generation == resolveGeneration,
-              !requiresActivePlayback || isPlaying
-        else { return false }
+        let tracker = AudioSourceAttemptTracker.shared
+        let token = tracker.begin()
+        defer { tracker.end(token: token) }
 
-        let resolution = await UnblockResolver.resolve(
-            track,
-            quality: SettingsManager.shared.preferredPlaybackQuality,
-            excluding: attemptedUnblockSources
-        )
-        attemptedUnblockSources.formUnion(resolution.attemptedSources)
-        guard let unblocked = resolution.source else { return false }
-        guard generation == resolveGeneration,
-              !requiresActivePlayback || isPlaying
-        else { return false }
+        // 音源瞬时抖动很常见：整轮全空或拿到的流本身放不了时，清掉失败记忆
+        // 与已试集合，换一批重新尝试，最多三轮；绝不因为一次失败就切下一首歌。
+        for round in 0..<3 {
+            guard generation == resolveGeneration,
+                  !requiresActivePlayback || isPlaying
+            else { return false }
 
-        currentUnblockSourceID = unblocked.id
-        unblockSource = unblocked.displayName
-        externalQualityTitle = unblocked.title
-        externalBitrate = unblocked.bitrate
-        reportingBitrate = unblocked.bitrate.map { $0 / 1000 }
-        servedQishuiQualityOption = nil
-        servedQuality = unblocked.quality?.rawValue
-        isTrial = false
+            if round > 0 {
+                await UnblockFailureMemory.shared.removeAll()
+                attemptedUnblockSources.removeAll()
+                tracker.note(String(localized: "正在换一批音源重试…"), token: token)
+                try? await Task.sleep(nanoseconds: UInt64(round * 400_000_000))
+                guard generation == resolveGeneration else { return false }
+            }
 
-        let loadResult = await loadResolvedURL(
-            track,
-            url: unblocked.url,
-            durationMS: nil,
-            generation: generation,
-            resumeAt: resumeAt
-        )
-        guard case .loaded = loadResult else { return false }
+            let resolution = await UnblockResolver.resolve(
+                track,
+                quality: SettingsManager.shared.preferredPlaybackQuality,
+                excluding: attemptedUnblockSources,
+                onAttempt: { id in
+                    Task { @MainActor in tracker.attempt(id, token: token) }
+                }
+            )
+            attemptedUnblockSources.formUnion(resolution.attemptedSources)
+            guard let unblocked = resolution.source else { continue }
+            guard generation == resolveGeneration,
+                  !requiresActivePlayback || isPlaying
+            else { return false }
 
-        ToastCenter.shared.show(String(localized: "已使用 \(unblocked.displayName) 音源"))
-        return true
+            currentUnblockSourceID = unblocked.id
+            unblockSource = unblocked.displayName
+            externalQualityTitle = unblocked.title
+            externalBitrate = unblocked.bitrate
+            reportingBitrate = unblocked.bitrate.map { $0 / 1000 }
+            servedQishuiQualityOption = nil
+            servedQuality = unblocked.quality?.rawValue
+            isTrial = false
+
+            let loadResult = await loadResolvedURL(
+                track,
+                url: unblocked.url,
+                durationMS: nil,
+                generation: generation,
+                resumeAt: resumeAt
+            )
+            if case .loaded = loadResult {
+                ToastCenter.shared.show(String(localized: "已使用 \(unblocked.displayName) 音源"))
+                return true
+            }
+            // 该音源给出的流本身无法播放：不切歌，排除它后继续试其他音源。
+            attemptedUnblockSources.remove(unblocked.id)
+            await UnblockFailureMemory.shared.removeAll()
+        }
+        return false
     }
 
     private func handleUnplayable(_ track: Track, reason explicitReason: String? = nil) {
@@ -1398,18 +1425,15 @@ final class PlayerService: ObservableObject {
         let reason = explicitReason ?? track.playability(privilege: nil,
                                        isLoggedIn: AccountStore.shared.isLoggedIn,
                                        vipType: AccountStore.shared.vipType).reason
-        ToastCenter.shared.show(String(localized: "《\(track.name)》无法播放\(reason.map { "：\($0)" } ?? "")"))
-        guard isPlaying else {
-            clearEngine()
-            releaseCurrentPlaybackResources()
-            return
-        }
-        if consecutiveFailures < 5 {
-            advancingAfterFailure = true
-            advanceToNext(userInitiated: false)
-        } else {
-            isPlaying = false
-        }
+        // 已按用户设定的顺序轮换全部音源仍失败：停在当前这首，绝不自动跳下一首。
+        // 清掉失败记忆，用户再次点击播放时会重新完整尝试所有音源。
+        isPlaying = false
+        clearEngine()
+        releaseCurrentPlaybackResources()
+        AudioSourceAttemptTracker.shared.invalidate()
+        attemptedUnblockSources.removeAll()
+        Task { await UnblockFailureMemory.shared.removeAll() }
+        ToastCenter.shared.show(String(localized: "《\(track.name)》所有音源均无法播放\(reason.map { "：\($0)" } ?? "")，请稍后重试"))
     }
 
     private func loadResolvedURL(

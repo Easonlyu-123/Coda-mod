@@ -3,7 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 #endif
 
-/// 「我的 → 设置 → 自定义音源（JS）」：导入洛雪格式 JS 音源脚本并调整优先级。
+/// 「我的 → 设置 → 自定义音源」：统一管理内置音源与 JS 自定义音源的播放顺序，
+/// 并导入/编辑洛雪格式 JS 音源脚本。
 struct CustomJSSourcesView: View {
     @ObservedObject private var store = CustomJSSourceStore.shared
     @State private var editing: CustomJSSource?
@@ -13,20 +14,23 @@ struct CustomJSSourcesView: View {
     var body: some View {
         Form {
             Section {
-                Picker("音源优先级", selection: Binding(
-                    get: { store.priority },
-                    set: { store.setPriority($0) }
-                )) {
-                    ForEach(CustomSourcePriority.allCases) { priority in
-                        Text(priority.displayName).tag(priority)
-                    }
-                }
-                .pickerStyle(.inline)
-                Text("选择「优先自定义音源」会先尝试下面的脚本，再尝试洛雪等内置音源；选择「优先软件自带音源」则相反。多个自定义音源按列表从上到下依次尝试。")
+                Text("下面把软件自带音源和自定义 JS 音源混在一起统一排序：播放时会严格从上到下逐个尝试，一个不行立刻换下一个，直到成功或全部试完。拖动手柄或点箭头即可调整。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
+                ForEach(Array(store.orderedIDs.enumerated()), id: \.element) { index, rawID in
+                    orderRow(rawID: rawID, index: index, total: store.orderedIDs.count)
+                }
+                .onMove { from, to in
+                    guard let from = from.first, to >= 0, to <= store.orderedIDs.count else { return }
+                    store.moveSource(id: store.orderedIDs[from], to: to)
+                }
+                Button("恢复默认顺序") { store.resetOrder() }
+                    .font(Theme.Typography.caption)
             } header: {
-                Text("优先级")
+                Text("音源顺序（内置 + 自定义）")
+            } footer: {
+                Text("当前可用音源共 \(store.orderedIDs.count) 个；自定义音源可在下方单独启用或停用。")
+                    .font(Theme.Typography.caption)
             }
 
             Section {
@@ -34,14 +38,15 @@ struct CustomJSSourcesView: View {
                     Text("尚未添加 JS 自定义音源")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(Array(store.sources.enumerated()), id: \.element.id) { index, entry in
-                        sourceRow(entry, index: index, total: store.sources.count)
+                    ForEach(Array(store.sources.enumerated()), id: \.element.id) { _, entry in
+                        sourceRow(entry)
                     }
                 }
             } header: {
-                Text("自定义音源")
+                Text("自定义音源（JS）")
             } footer: {
-                Text("支持洛雪音乐（lx-music）JS 自定义音源格式，由 JavaScriptCore 执行，仅用于获取播放直链。把最常用的音源移到最上面即可设为首选。")
+                Text("支持洛雪音乐（lx-music）JS 自定义音源格式，由 JavaScriptCore 执行，用于获取播放直链。")
+                    .font(Theme.Typography.caption)
             }
 
             Section {
@@ -53,7 +58,7 @@ struct CustomJSSourcesView: View {
                 }
             }
         }
-        .navigationTitle("自定义音源")
+        .navigationTitle("音源设置")
         .pageFormStyle()
         .sheet(isPresented: $showsEditor) {
             CustomJSSourceEditor(entry: editing) { name, script in
@@ -82,49 +87,88 @@ struct CustomJSSourcesView: View {
     }
 
     @ViewBuilder
-    private func sourceRow(_ entry: CustomJSSource, index: Int, total: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Toggle(isOn: Binding(
-                    get: { entry.enabled },
-                    set: { store.update(CustomJSSource(id: entry.id, name: entry.name, script: entry.script, enabled: $0)) }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.name)
-                            .font(.body)
-                        if !entry.subtitle.isEmpty {
-                            Text(entry.subtitle)
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
+    private func orderRow(rawID: String, index: Int, total: Int) -> some View {
+        let sourceID = AudioSourceID(rawValue: rawID)
+        let isCustom = sourceID?.isCustom ?? false
+        HStack(spacing: 10) {
+            Text("\(index + 1)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, alignment: .center)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(sourceID?.displayName ?? rawID)
+                        .font(.body)
+                    Text(isCustom ? "自定义" : "内置")
+                        .font(.caption2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(.quaternary, in: Capsule())
+                        .foregroundStyle(.secondary)
                 }
-                .toggleStyle(.switch)
+                if isCustom, let entry = store.sources.first(where: { AudioSourceID.custom($0.id).rawValue == rawID }),
+                   !entry.enabled {
+                    Text("已停用")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
-            HStack(spacing: 12) {
-                if index > 0 {
-                    Button {
-                        store.makeFirst(id: entry.id)
-                    } label: {
-                        Label("设为首选", systemImage: "arrow.up.to.line")
-                            .font(Theme.Typography.caption)
-                    }
-                    .buttonStyle(.borderless)
-                }
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
                 Button {
-                    store.move(id: entry.id, to: -1)
+                    store.moveSource(id: rawID, to: 0)
+                } label: {
+                    Image(systemName: "arrow.up.to.line")
+                }
+                .disabled(index == 0)
+                .buttonStyle(.borderless)
+                Button {
+                    store.moveSourceBy(rawID, offset: -1)
                 } label: {
                     Image(systemName: "arrow.up")
                 }
                 .disabled(index == 0)
                 .buttonStyle(.borderless)
                 Button {
-                    store.move(id: entry.id, to: 1)
+                    store.moveSourceBy(rawID, offset: 1)
                 } label: {
                     Image(systemName: "arrow.down")
                 }
                 .disabled(index == total - 1)
+                .buttonStyle(.borderless)
+            }
+            .font(.caption)
+            .labelStyle(.iconOnly)
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func sourceRow(_ entry: CustomJSSource) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(
+                get: { entry.enabled },
+                set: { store.update(CustomJSSource(id: entry.id, name: entry.name, script: entry.script, enabled: $0)) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.name)
+                        .font(.body)
+                    if !entry.subtitle.isEmpty {
+                        Text(entry.subtitle)
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            .toggleStyle(.switch)
+            HStack(spacing: 12) {
+                Button {
+                    store.makeFirst(id: AudioSourceID.custom(entry.id).rawValue)
+                } label: {
+                    Label("设为首选", systemImage: "arrow.up.to.line")
+                        .font(Theme.Typography.caption)
+                }
                 .buttonStyle(.borderless)
                 Spacer()
                 Button {
@@ -225,9 +269,11 @@ private struct CustomJSSourceEditor: View {
             }
             .pageFormStyle()
             #if os(iOS)
+            // .item (public.item) 覆盖文件 App 中 .js / .txt / 无扩展名等所有文件，
+            // 避免 UTType 判定差异导致点文件选不中。
             .fileImporter(
                 isPresented: $showsFileImporter,
-                allowedContentTypes: [.javaScript, .plainText, .data],
+                allowedContentTypes: [.item],
                 allowsMultipleSelection: false
             ) { result in
                 handleImport(result)
@@ -252,8 +298,8 @@ private struct CustomJSSourceEditor: View {
                     importError = "脚本过大（上限 2 MB）"
                     return
                 }
-                guard let text = String(data: data, encoding: .utf8) else {
-                    importError = "无法以 UTF-8 文本读取该脚本"
+                guard let text = Self.decodeScript(data) else {
+                    importError = "无法以文本读取该脚本"
                     return
                 }
                 script = text
@@ -267,6 +313,12 @@ private struct CustomJSSourceEditor: View {
         case .failure(let error):
             importError = "导入失败：\(error.localizedDescription)"
         }
+    }
+
+    private static func decodeScript(_ data: Data) -> String? {
+        if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        return String(data: data, encoding: gb18030) ?? String(data: data, encoding: .utf16)
     }
     #endif
 }

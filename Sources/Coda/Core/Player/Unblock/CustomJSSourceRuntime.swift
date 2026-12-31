@@ -83,7 +83,7 @@ final class CustomJSSourceRuntime {
                     quality: AudioQuality) async -> String? {
         await withCheckedContinuation { cont in
             Task { @MainActor in
-                let url = self.urlOnMain(scriptID: scriptID, script: script, query: query)
+                let url = self.urlOnMain(scriptID: scriptID, script: script, query: query, quality: quality)
                 cont.resume(returning: url)
             }
         }
@@ -275,7 +275,8 @@ final class CustomJSSourceRuntime {
         return actions.isEmpty ? nil : actions
     }
 
-    private func urlOnMain(scriptID: String, script: String, query: UnblockQuery) -> String? {
+    private func urlOnMain(scriptID: String, script: String, query: UnblockQuery,
+                           quality: AudioQuality) -> String? {
         let ctx = context(for: scriptID)
         guard let entry = prepare(ctx, scriptID: scriptID, script: script) else { return nil }
         lastActionError = nil
@@ -286,22 +287,28 @@ final class CustomJSSourceRuntime {
         // 去 apis[source] 取对应平台逻辑；不能传 "custom"。
         let platform = Self.platformKey(for: query.origin)
         let musicInfo = Self.sourceInfo(from: query)
+        let qualityType = Self.lxQualityType(for: quality)
+        let info: [String: Any] = [
+            "type": qualityType,
+            "quality": qualityType,
+            "musicInfo": musicInfo
+        ]
         if let fn = entry.exports?.objectForKeyedSubscript("getMusicUrl"), isCallable(fn) {
             raw = resolve(fn.call(withArguments: [musicInfo]))
         } else if entry.requestHandler != nil {
             let candidates: [(String, TimeInterval)]
             switch declaredUrlActions(entry) {
             case let actions? where actions.contains("musicUrl") && !actions.contains("music/url"):
-                candidates = [("musicUrl", 6)]
+                candidates = [("musicUrl", 12)]
             case let actions? where actions.contains("music/url") && !actions.contains("musicUrl"):
-                candidates = [("music/url", 6)]
+                candidates = [("music/url", 12)]
             default:
-                candidates = [("musicUrl", 6), ("music/url", 4)]
+                candidates = [("musicUrl", 12), ("music/url", 10)]
             }
             for (action, t) in candidates {
                 if let r = invokeAction(entry, ctx, platform: platform,
                                         action: action,
-                                        info: ["type": "128k", "musicInfo": musicInfo],
+                                        info: info,
                                         timeout: t) {
                     raw = r
                     break
@@ -309,9 +316,14 @@ final class CustomJSSourceRuntime {
             }
         }
         let url = parseUrl(raw)
-        if url == nil, !recentRequestErrors.isEmpty {
-            let detail = "网络请求错误: " + recentRequestErrors.joined(separator: "；")
-            lastActionError = lastActionError.map { "\($0)（\(detail)）" } ?? detail
+        if url == nil {
+            if let error = lastActionError, !error.isEmpty {
+                NSLog("Coda custom source '\(scriptID)' failed: %@", error)
+            }
+            if !recentRequestErrors.isEmpty {
+                let detail = "网络请求错误: " + recentRequestErrors.joined(separator: "；")
+                lastActionError = lastActionError.map { "\($0)（\(detail)）" } ?? detail
+            }
         }
         return url
     }
@@ -325,10 +337,23 @@ final class CustomJSSourceRuntime {
         }
     }
 
+    /// 洛雪 `info.type` 取值（128k / 320k / flac / hires），对齐 user-api 契约。
+    private static func lxQualityType(for quality: AudioQuality) -> String {
+        switch quality {
+        case .standard: return "128k"
+        case .higher: return "192k"
+        case .exhigh: return "320k"
+        case .lossless: return "flac"
+        case .hires, .jyeffect, .sky, .jymaster: return "hires"
+        }
+    }
+
     private static func sourceInfo(from query: UnblockQuery) -> [String: Any] {
-        let id = query.neteaseID.map { String($0) } ?? ""
+        // 必须带原平台歌曲 ID：QQ 的 songmid / 酷狗的 hash 是字符串，
+        // 不能用网易数字 ID 或空字符串代替，否则安卓洛雪可用的脚本在这里全部取链失败。
+        let id = query.primaryID ?? ""
         let artist = query.artists.joined(separator: "、")
-        return [
+        var info: [String: Any] = [
             "songmid": id, "songid": id, "id": id, "hash": id,
             "songname": query.title, "name": query.title, "title": query.title,
             "singer": artist, "artist": artist, "artists": query.artists,
@@ -336,6 +361,14 @@ final class CustomJSSourceRuntime {
             "source": platformKey(for: query.origin),
             "interval": query.durationMS / 1000
         ]
+        if let neteaseID = query.neteaseID {
+            info["neteaseID"] = String(neteaseID)
+        }
+        if let qqMediaMid = query.qqMediaMid, !qqMediaMid.isEmpty {
+            info["media_mid"] = qqMediaMid
+            info["qqMediaMid"] = qqMediaMid
+        }
+        return info
     }
 
     private func isCallable(_ v: JSValue?) -> Bool {
@@ -387,9 +420,11 @@ final class CustomJSSourceRuntime {
         if let result, !result.isUndefined, !result.isNull {
             return result.toObject()
         }
-        // 方式三：等待 sendResponse 回调（非官方但兼容的写法）。动作未处理时会在此短等待后返回 nil。
+        // 方式三：等待 sendResponse 回调（非官方但兼容的写法）。官方契约以返回 Promise 为主，
+        // 动作未处理时只短等 0.6 秒，避免每次换源都白白耗时。
+        let responseWait = min(timeout, 0.6)
         var waited: TimeInterval = 0
-        while !box.done && waited < timeout {
+        while !box.done && waited < responseWait {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
             waited += 0.05
         }
@@ -412,15 +447,25 @@ final class CustomJSSourceRuntime {
     /// 提取音乐直链：接受字符串、{url}、{data:{url}}、{action,data:{url}}、数组等形态。
     private func parseUrl(_ raw: Any?) -> String? {
         guard let raw else { return nil }
-        if let str = raw as? String, !str.isEmpty, str.hasPrefix("http") { return str }
-        if let arr = raw as? [Any], let first = arr.first {
-            return parseUrl(first)
+        if let str = raw as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("http") { return trimmed }
+            if trimmed.hasPrefix("//") { return "https:" + trimmed }
+            return nil
+        }
+        if let arr = raw as? [Any] {
+            for item in arr {
+                if let found = parseUrl(item) { return found }
+            }
+            return nil
         }
         if let dict = raw as? [String: Any] {
             let d = unwrapActionData(dict)
             if let dd = d as? [String: Any] {
-                for key in ["url", "playUrl", "src", "link"] {
-                    if let u = dd[key] as? String, !u.isEmpty, u.hasPrefix("http") { return u }
+                for key in ["url", "playUrl", "play_url", "src", "link", "data"] {
+                    guard let value = dd[key] else { continue }
+                    if let found = parseUrl(value) { return found }
                 }
             }
         }
@@ -526,6 +571,10 @@ final class CustomJSSourceRuntime {
         }
         let method = (options["method"] as? String)?.uppercased() ?? "GET"
         var headers = options["headers"] as? [String: Any] ?? [:]
+        // URLSession 默认 UA 会被不少音乐 API 拒绝；与洛雪移动端保持一致。
+        if !headers.keys.contains(where: { $0.lowercased() == "user-agent" }) {
+            headers["User-Agent"] = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        }
         var body = Self.requestBody(from: options["body"], headers: &headers)
 
         if body == nil, let form = options["form"] as? [String: Any] {
@@ -544,6 +593,7 @@ final class CustomJSSourceRuntime {
         for (k, v) in headers { request.setValue("\(v)", forHTTPHeaderField: k) }
         request.httpBody = body
 
+        let charset = (options["charset"] as? String)?.lowercased()
         URLSession.shared.dataTask(with: request) { data, resp, error in
             DispatchQueue.main.async {
                 if let error {
@@ -555,10 +605,26 @@ final class CustomJSSourceRuntime {
                     "statusCode": http?.statusCode ?? 0,
                     "headers": http?.allHeaderFields.mapValues { "\($0)" } ?? [:]
                 ]
-                let bodyStr = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let bodyStr = data.flatMap { Self.decodeBody($0, charset: charset) } ?? ""
                 completion(nil, respDict, bodyStr)
             }
         }.resume()
+    }
+
+    /// 按脚本声明的 charset 解码响应；未声明时 UTF-8 优先，失败回退 GB18030。
+    private static func decodeBody(_ data: Data, charset: String?) -> String {
+        if let charset {
+            if charset.contains("gbk") || charset.contains("gb2312") || charset.contains("gb18030") {
+                return String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))))
+                    ?? String(decoding: data, as: UTF8.self)
+            }
+            if charset.contains("utf-16") {
+                return String(data: data, encoding: .utf16) ?? String(decoding: data, as: UTF8.self)
+            }
+        }
+        if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        return String(data: data, encoding: gb18030) ?? String(decoding: data, as: UTF8.self)
     }
 
     private func finishRequest(_ callback: JSValue, err: String?, resp: [String: Any]?, body: String?) {

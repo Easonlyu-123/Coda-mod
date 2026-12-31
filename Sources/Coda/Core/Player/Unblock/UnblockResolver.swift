@@ -1,11 +1,9 @@
 import Foundation
 import os.log
 
-/// Finds a full-length stream for a track its own platform will not play:
-/// the LX Music parsing services first, then the pyncmd mirror and the other
-/// platforms (signed-in ones first), with Qishui last. Sources are tried
-/// strictly in that order, and a URL the CDN rejects is skipped, so a
-/// playback error is reported only after every source has been tried.
+/// Finds a full-length stream for a track its own platform will not play.
+/// 所有内置音源与用户导入的 JS 音源按「设置 → 音源顺序」中的统一顺序严格依次尝试；
+/// 一个音源失败或返回的 CDN 链接失效时，立即换下一个，全部试完才报告播放失败。
 enum UnblockResolver {
     enum Purpose {
         case playback
@@ -23,55 +21,64 @@ enum UnblockResolver {
     /// The LX Music parsing services can be slower than the platform APIs and
     /// may retry one transient gateway failure internally.
     static let lxMusicTimeout: TimeInterval = 20
+    /// 自定义 JS 脚本需在本地执行并发起多次网络请求，给足超时避免误判失败。
+    static let customTimeout: TimeInterval = 24
     /// Generous enough that a slow first source never consumes the budget for
     /// the remaining sources; playback still starts as soon as one succeeds.
-    static let totalTimeout: TimeInterval = 120
-    /// Qishui runs after the others and needs time to fetch and decrypt.
+    static let totalTimeout: TimeInterval = 180
+    /// Qishui needs time to fetch and decrypt.
     static let qishuiTimeout: TimeInterval = 24
 
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
-    private static let parallelSources: [any UnblockSource] = [
-        LXMusicUnblockSource(), PyncmdUnblockSource(), NeteaseUnblockSource(), QQUnblockSource(), KugouUnblockSource(),
+    private static let builtInSources: [AudioSourceID: any UnblockSource] = [
+        .pyncmd: PyncmdUnblockSource(),
+        .lxMusic: LXMusicUnblockSource(),
+        .netease: NeteaseUnblockSource(),
+        .qq: QQUnblockSource(),
+        .kugou: KugouUnblockSource(),
+        .qishui: QishuiUnblockSource(),
     ]
-    private static let lastSource: any UnblockSource = QishuiUnblockSource()
 
     static func resolve(
         _ track: Track,
         quality: AudioQuality,
         excluding excluded: Set<AudioSourceID> = [],
-        purpose: Purpose = .playback
+        purpose: Purpose = .playback,
+        onAttempt: ((AudioSourceID) -> Void)? = nil
     ) async -> Resolution {
         let query = UnblockQuery(track: track)
         let origin = AudioSourceID(platform: query.origin)
         let snapshot = CustomJSSourceStore.snapshot()
-        let customSources: [any UnblockSource] = snapshot.sources
-            .filter(\.enabled)
-            .map { CustomJSSourceAdapter(id: .custom($0.id), entry: $0) }
-        // 优先级决定自定义音源是在内置镜像（洛雪 / pyncmd）之前还是之后尝试；
-        // 多个自定义音源之间始终按用户设置的列表顺序依次尝试。
-        let candidates: [any UnblockSource] = snapshot.priority == .customFirst
-            ? customSources + parallelSources
-            : parallelSources + customSources
-        let usable = candidates.filter { $0.id != origin && !excluded.contains($0.id) }
-        let ordered = await order(usable)
-
-        var attempted = Set<AudioSourceID>()
-        if !ordered.isEmpty {
-            let (winner, failed) = await race(ordered, query: query, quality: quality)
-            attempted.formUnion(failed)
-            if let winner {
-                attempted.insert(winner.id)
-                return Resolution(source: winner, attemptedSources: attempted)
+        let customByID: [AudioSourceID: any UnblockSource] = Dictionary(
+            uniqueKeysWithValues: snapshot.sources.map { entry in
+                let id = AudioSourceID.custom(entry.id)
+                return (id, CustomJSSourceAdapter(id: id, entry: entry))
             }
+        )
+        // 严格按用户设置的统一顺序尝试，不再把镜像/自定义强行提到最前。
+        let candidates: [any UnblockSource] = snapshot.order.compactMap { raw in
+            guard let id = AudioSourceID(rawValue: raw) else { return nil }
+            if case .custom = id {
+                guard let entry = customByID[id], entry.entry.enabled else { return nil }
+                return entry
+            }
+            return builtInSources[id]
+        }
+        let usable = candidates.filter {
+            $0.id != origin
+                && !excluded.contains($0.id)
+                && (purpose == .playback || $0.id != .qishui)
         }
 
-        guard purpose == .playback, lastSource.id != origin, !excluded.contains(lastSource.id),
-              !Task.isCancelled, await lastSource.isAvailable()
-        else { return Resolution(source: nil, attemptedSources: attempted) }
-        attempted.insert(lastSource.id)
-        let stream = await attempt(lastSource, query: query, quality: quality, timeout: qishuiTimeout)
-        return Resolution(source: stream.map { ResolvedAudioSource(id: lastSource.id, url: $0.url, quality: $0.quality, bitrate: $0.bitrate, title: $0.title) },
-                          attemptedSources: attempted)
+        var attempted = Set<AudioSourceID>()
+        guard !usable.isEmpty else { return Resolution(source: nil, attemptedSources: attempted) }
+        let (winner, failed) = await race(usable, query: query, quality: quality, onAttempt: onAttempt)
+        attempted.formUnion(failed)
+        if let winner {
+            attempted.insert(winner.id)
+            return Resolution(source: winner, attemptedSources: attempted)
+        }
+        return Resolution(source: nil, attemptedSources: attempted)
     }
 
     /// The tiers the source serving a gray track offers, for the quality menu.
@@ -82,48 +89,38 @@ enum UnblockResolver {
             source = CustomJSSourceStore.snapshot().sources.first(where: { $0.id == scriptID })
                 .map { CustomJSSourceAdapter(id: id, entry: $0) }
         default:
-            source = (parallelSources + [lastSource]).first(where: { $0.id == id })
+            source = builtInSources[id]
         }
         guard let source else { return [] }
         let options = (try? await source.qualityOptions(UnblockQuery(track: track))) ?? []
         return AudioQualityOption.unified(options)
     }
 
-    /// Mirrors (including custom JS sources) first, in listed order; then
-    /// platforms with a saved account before anonymous ones.
-    private static func order(_ sources: [any UnblockSource]) async -> [any UnblockSource] {
-        var signedIn: [any UnblockSource] = []
-        var anonymous: [any UnblockSource] = []
-        var mirrors: [any UnblockSource] = []
-        for source in sources {
-            if source.id.isMirror || isCustom(source.id) {
-                mirrors.append(source)
-                continue
-            }
-            if await source.isSignedIn() { signedIn.append(source) } else { anonymous.append(source) }
+    private static func timeout(for id: AudioSourceID) -> TimeInterval {
+        switch id {
+        case .lxMusic: return lxMusicTimeout
+        case .qishui: return qishuiTimeout
+        case .custom: return customTimeout
+        default: return sourceTimeout
         }
-        return mirrors + signedIn + anonymous
     }
 
-    private static func isCustom(_ id: AudioSourceID) -> Bool {
-        if case .custom = id { return true }
-        return false
-    }
-
-    /// Try sources strictly in priority order. Unlike a parallel race, a
-    /// slow or temporarily failing LX Music service is never preempted by a
-    /// lower-priority source, and a URL the CDN rejects is skipped before
-    /// the playback engine ever sees it.
+    /// Try sources strictly in the user's priority order. A slow or temporarily
+    /// failing source is never preempted by a lower-priority one, and a URL the
+    /// CDN rejects is skipped before the playback engine ever sees it.
     private static func race(
         _ sources: [any UnblockSource],
         query: UnblockQuery,
-        quality: AudioQuality
+        quality: AudioQuality,
+        onAttempt: ((AudioSourceID) -> Void)?
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
         var failed = Set<AudioSourceID>()
-        let deadline = Date().addingTimeInterval(max(totalTimeout, Double(sources.count + 1) * 12))
+        let budget = sources.reduce(0.0) { $0 + timeout(for: $1.id) }
+        let deadline = Date().addingTimeInterval(max(totalTimeout, budget + 15))
         for source in sources {
             guard !Task.isCancelled, Date() < deadline else { break }
-            let timeout = source.id == .lxMusic ? lxMusicTimeout : sourceTimeout
+            onAttempt?(source.id)
+            let timeout = Self.timeout(for: source.id)
             guard let stream = await attempt(source, query: query, quality: quality, timeout: timeout),
                   await isPlayable(stream.url) else {
                 failed.insert(source.id)
@@ -202,9 +199,7 @@ enum UnblockResolver {
 }
 
 /// Remembers, for a short while, that a platform has no copy of a song, so
-/// skipping back and forth does not search every platform again. The LX Music
-/// and pyncmd mirrors are never remembered: their misses are usually transient
-/// rate limits or timeouts, and they must stay first in line on every try.
+/// skipping back and forth does not search every platform again.
 actor UnblockFailureMemory {
     static let shared = UnblockFailureMemory()
     /// Short enough that a transient gateway miss doesn't lock a platform

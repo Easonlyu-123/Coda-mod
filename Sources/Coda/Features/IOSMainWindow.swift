@@ -803,6 +803,7 @@ public struct IOSMainWindow: View {
     @StateObject private var account = AccountStore.shared
     @StateObject private var settings = SettingsManager.shared
     @StateObject private var toasts = ToastCenter.shared
+    @StateObject private var sourceTracker = AudioSourceAttemptTracker.shared
     @StateObject private var updater = IOSUpdater.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
     #if os(iOS)
@@ -876,6 +877,22 @@ public struct IOSMainWindow: View {
             .modifier(FirstLaunchOnboarding())
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
+                    // 音源切换时实时显示当前正在尝试哪个音源，播放页内同样可见。
+                    if sourceTracker.isAttempting, let name = sourceTracker.currentName {
+                        HStack(spacing: 7) {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .controlSize(.small)
+                            Text(name)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.regularMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     if !player.showNowPlaying, let toast = toasts.current {
                         ToastView(toast: toast)
                             .transition(.move(edge: .top).combined(with: .opacity))
@@ -887,6 +904,7 @@ public struct IOSMainWindow: View {
                 .padding(.top, 8)
             }
             .animation(.spring(duration: 0.3), value: toasts.current)
+            .animation(.spring(duration: 0.25), value: sourceTracker.currentName)
             .animation(.spring(duration: 0.35), value: player.hasCurrentTrack)
             #if os(iOS)
             // 长按搜索圆球 0.4 秒进入语音搜歌；短按仍由系统搜索圆球响应。
