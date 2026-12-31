@@ -49,7 +49,7 @@ enum UnblockResolver {
         let query = UnblockQuery(track: track)
         let origin = AudioSourceID(platform: query.origin)
         let snapshot = CustomJSSourceStore.snapshot()
-        let customByID: [AudioSourceID: any UnblockSource] = Dictionary(
+        let customByID: [AudioSourceID: CustomJSSourceAdapter] = Dictionary(
             uniqueKeysWithValues: snapshot.sources.map { entry in
                 let id = AudioSourceID.custom(entry.id)
                 return (id, CustomJSSourceAdapter(id: id, entry: entry))
@@ -59,8 +59,8 @@ enum UnblockResolver {
         let candidates: [any UnblockSource] = snapshot.order.compactMap { raw -> (any UnblockSource)? in
             guard let id = AudioSourceID(rawValue: raw) else { return nil }
             if case .custom = id {
-                guard let entry = customByID[id], entry.entry.enabled else { return nil }
-                return entry
+                guard let adapter = customByID[id], adapter.entry.enabled else { return nil }
+                return adapter
             }
             return builtInSources[id]
         }
