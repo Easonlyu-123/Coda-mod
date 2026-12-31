@@ -902,6 +902,7 @@ public struct IOSMainWindow: View {
                     }
                 }
                 .padding(.top, 8)
+                .allowsHitTesting(false)
             }
             .animation(.spring(duration: 0.3), value: toasts.current)
             .animation(.spring(duration: 0.25), value: sourceTracker.currentName)

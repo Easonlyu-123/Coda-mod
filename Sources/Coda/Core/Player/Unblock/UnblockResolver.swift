@@ -56,7 +56,7 @@ enum UnblockResolver {
             }
         )
         // 严格按用户设置的统一顺序尝试，不再把镜像/自定义强行提到最前。
-        let candidates: [any UnblockSource] = snapshot.order.compactMap { raw in
+        let candidates: [any UnblockSource] = snapshot.order.compactMap { raw -> (any UnblockSource)? in
             guard let id = AudioSourceID(rawValue: raw) else { return nil }
             if case .custom = id {
                 guard let entry = customByID[id], entry.entry.enabled else { return nil }
