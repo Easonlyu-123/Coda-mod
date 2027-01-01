@@ -114,6 +114,7 @@ final class SettingsManager: ObservableObject {
         static let songFadeSeconds = "settings.songFadeSeconds"
         static let sourceAttemptSeconds = "settings.sourceAttemptSeconds"
         static let parallelSources = "settings.parallelSources"
+        static let preloadNextSeconds = "settings.preloadNextSeconds"
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
@@ -302,6 +303,11 @@ final class SettingsManager: ObservableObject {
     @Published var parallelSources: Int {
         didSet { UserDefaults.standard.set(parallelSources, forKey: Keys.parallelSources) }
     }
+
+    /// 歌曲结束前多少秒开始在后台预加载下一首；0 表示关闭。
+    @Published var preloadNextSeconds: Int {
+        didSet { UserDefaults.standard.set(preloadNextSeconds, forKey: Keys.preloadNextSeconds) }
+    }
     private init() {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
@@ -353,5 +359,6 @@ final class SettingsManager: ObservableObject {
         songFadeSeconds = defaults.object(forKey: Keys.songFadeSeconds) as? Double ?? 2
         sourceAttemptSeconds = min(30, max(3, defaults.object(forKey: Keys.sourceAttemptSeconds) as? Int ?? 10))
         parallelSources = min(4, max(1, defaults.object(forKey: Keys.parallelSources) as? Int ?? 2))
+        preloadNextSeconds = min(60, max(0, defaults.object(forKey: Keys.preloadNextSeconds) as? Int ?? 15))
     }
 }

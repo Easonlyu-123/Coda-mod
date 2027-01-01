@@ -52,6 +52,25 @@ struct PlaybackAdvancePlanTests {
         #expect(PlaybackAdvancePlan.previousIndex(queueCount: 0, currentIndex: 0, isFM: false, repeatMode: .all) == nil)
     }
 
+    @Test func preloadTargetFollowsPlaybackOrder() throws {
+        let tracks = try (0..<3).map { try advanceTrack($0) }
+        func target(playNext: Track? = nil, index: Int = 0, fm: Bool = false,
+                    fmHead: Track? = nil, repeatMode: RepeatMode = .off,
+                    qishui: Bool = false) -> Int? {
+            PlaybackAdvancePlan.preloadTarget(playNextHead: playNext, queue: tracks,
+                                              currentIndex: index, isFM: fm, fmUpcomingHead: fmHead,
+                                              repeatMode: repeatMode, isQishuiFeed: qishui)?.id
+        }
+        #expect(target(playNext: tracks[2]) == 2)
+        #expect(target(index: 0) == 1)
+        #expect(target(index: 2, repeatMode: .all) == 0)
+        #expect(target(index: 2, repeatMode: .off) == nil)
+        #expect(target(index: 0, repeatMode: .one) == nil)
+        #expect(target(index: 1, qishui: true) == nil)
+        #expect(target(index: 1, fm: true, fmHead: tracks[2]) == 2)
+        #expect(target(index: -1, repeatMode: .all) == nil)
+    }
+
     @Test func qishuiExclusionsKeepTheRecentWindow() throws {
         let queue = try (0..<250).map { try advanceTrack($0) }
         let excluded = try PlaybackAdvancePlan.qishuiExclusions(

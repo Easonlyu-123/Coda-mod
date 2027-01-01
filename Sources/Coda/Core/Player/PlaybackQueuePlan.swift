@@ -234,6 +234,20 @@ enum PlaybackAdvancePlan {
         return .queue(index: 0)
     }
 
+    /// 预测下一首会播放哪一首，用于在歌曲结尾前提前在后台加载。
+    /// 顺序与 `next` 一致：Play Next → 队列下一首 → 列表循环回到开头。
+    /// 私人 FM 只返回已经到达的下一首；单曲循环、汽水续载流不预加载。
+    static func preloadTarget(playNextHead: Track?, queue: [Track], currentIndex: Int,
+                              isFM: Bool, fmUpcomingHead: Track?, repeatMode: RepeatMode,
+                              isQishuiFeed: Bool) -> Track? {
+        if isFM { return fmUpcomingHead }
+        if let playNextHead { return playNextHead }
+        guard !isQishuiFeed, repeatMode != .one, !queue.isEmpty, currentIndex >= 0 else { return nil }
+        let index = currentIndex + 1
+        if index < queue.count { return queue[index] }
+        return repeatMode == .all ? queue.first : nil
+    }
+
     /// Previous always changes tracks, regardless of elapsed playback time.
     /// At the queue start it wraps only when there is another track to play.
     static func previousIndex(queueCount: Int, currentIndex: Int, isFM: Bool,

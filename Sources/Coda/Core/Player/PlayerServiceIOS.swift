@@ -231,6 +231,19 @@ final class PlayerService: ObservableObject {
     private var pendingSongFadeIn = false
     private var fadeInTask: Task<Void, Never>?
 
+    /// 结尾前在后台预加载的下一首直链，与正常播放使用相同的音源顺序解析。
+    private struct PreloadedTrack {
+        let track: Track
+        let url: URL
+        let durationMS: Int?
+        let servedQuality: String?
+        let unblockSource: ResolvedAudioSource?
+        let bitrate: Int?
+    }
+    private var preloadedTrack: PreloadedTrack?
+    private var preloadTask: Task<Void, Never>?
+    private var preloadTrackID: Int?
+
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
     var livePlaybackTime: TimeInterval {
@@ -832,6 +845,7 @@ final class PlayerService: ObservableObject {
             NowPlayingManager.shared.updateElapsed(seconds, rate: Double(engine.rate))
         }
         updateSongFade(seconds: seconds)
+        maybePreloadNext(seconds: seconds)
         if isPlaying, lastPlaybackCheckpoint.duration(to: .now) >= .seconds(20) { persistState() }
     }
 
@@ -889,6 +903,104 @@ final class PlayerService: ObservableObject {
         fadeOutActive = false
         pendingSongFadeIn = false
         if resetGain { engine.setFadeGain(1) }
+    }
+
+    // MARK: - Next-track preload
+
+    /// 当前歌曲剩余时长进入「设置 → 下一首提前加载」阈值后，在后台按正常音源
+    /// 顺序解析下一首直链；切歌时直接命中，不用再等取链，淡入更连贯。
+    private func maybePreloadNext(seconds: TimeInterval) {
+        let lead = SettingsManager.shared.preloadNextSeconds
+        guard lead > 0, !usesOfflineQueue,
+              isPlaying, !isScrubbing, pendingSeek == nil,
+              let current = currentTrack, duration > 1 else {
+            if lead <= 0 { cancelPreloadedTrack() }
+            return
+        }
+        let remaining = duration - seconds
+        guard remaining <= TimeInterval(lead), remaining > 0,
+              let next = nextTrackForPreload(), next.id != current.id else { return }
+        guard preloadTrackID != next.id, preloadedTrack?.track.id != next.id else { return }
+        startPreloading(next)
+    }
+
+    private func nextTrackForPreload() -> Track? {
+        PlaybackAdvancePlan.preloadTarget(
+            playNextHead: playNextList.first,
+            queue: activeQueue,
+            currentIndex: currentIndex,
+            isFM: isFMMode,
+            fmUpcomingHead: fmUpcoming.first,
+            repeatMode: repeatMode,
+            isQishuiFeed: source.qishuiFeed != nil
+        )
+    }
+
+    private func startPreloading(_ track: Track) {
+        preloadTask?.cancel()
+        preloadedTrack = nil
+        preloadTrackID = track.id
+        preloadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await self.resolvePreloadedTrack(track)
+            guard !Task.isCancelled else { return }
+            self.preloadTask = nil
+            guard self.preloadTrackID == track.id else { return }
+            if let result { self.preloadedTrack = result }
+        }
+    }
+
+    private func cancelPreloadedTrack() {
+        preloadTask?.cancel()
+        preloadTask = nil
+        preloadTrackID = nil
+        preloadedTrack = nil
+    }
+
+    /// 切歌时取用已完成的预加载结果；还没跑完就交给正常取链流程（带实时音源提示）。
+    private func takePreloadedTrack(for track: Track, generation: Int) -> PreloadedTrack? {
+        guard preloadTrackID == track.id else { return nil }
+        let preloaded = preloadedTrack
+        let finished = preloadTask == nil && preloaded?.track.id == track.id
+        cancelPreloadedTrack()
+        guard finished, generation == resolveGeneration else { return nil }
+        return preloaded
+    }
+
+    /// 与正常播放相同的顺序：平台正常音源优先，拿不到再按统一音源顺序
+    /// （内置 + 自定义 JS 音源、分组并行数）交给 UnblockResolver。
+    private func resolvePreloadedTrack(_ track: Track) async -> PreloadedTrack? {
+        guard !track.isLocalMusic, track.platformSong?.source != .qishui else { return nil }
+        let settings = SettingsManager.shared
+        let quality = settings.preferredPlaybackQuality
+
+        var data: SongURLData?
+        do {
+            data = try await NeteaseAPI.preferredSongURL(
+                id: track.id, quality: quality,
+                alwaysHighest: settings.alwaysHighestAudioQuality)
+        } catch {}
+        guard !Task.isCancelled else { return nil }
+        if let urlString = data?.url, data?.freeTrialInfo == nil,
+           let url = track.playbackURL(urlString) {
+            return PreloadedTrack(
+                track: track, url: url, durationMS: data?.time,
+                servedQuality: data?.resolvedAudioQuality?.rawValue ?? data?.level,
+                unblockSource: nil,
+                bitrate: data.flatMap { $0.br > 0 ? $0.br / 1000 : nil })
+        }
+        if let own = await ownPlatformURLString(for: track, quality: quality.rawValue),
+           let url = track.playbackURL(own) {
+            return PreloadedTrack(
+                track: track, url: url, durationMS: nil,
+                servedQuality: quality.rawValue, unblockSource: nil, bitrate: nil)
+        }
+        guard !Task.isCancelled else { return nil }
+        let resolution = await UnblockResolver.resolve(track, quality: quality, excluding: [], onAttempt: nil)
+        guard !Task.isCancelled, let source = resolution.source else { return nil }
+        return PreloadedTrack(
+            track: track, url: source.url, durationMS: nil,
+            servedQuality: source.quality?.rawValue, unblockSource: source, bitrate: source.bitrate)
     }
 
     func toggleShuffle() {
@@ -1180,6 +1292,10 @@ final class PlayerService: ObservableObject {
                               localLease: OfflinePlaybackLease? = nil, resumeAt: TimeInterval = 0) {
         // No platform gate here: a track from another platform resolves
         // through its own platform in resolveAndLoad.
+        // 预加载只服务预测的下一首；播放其他歌或手动切歌时立即丢弃。
+        if preloadTrackID != track.id {
+            cancelPreloadedTrack()
+        }
         fmLoadID = nil
         AudioSourceAttemptTracker.shared.invalidate()
         cancelQishuiFeedLoad()
@@ -1273,8 +1389,6 @@ final class PlayerService: ObservableObject {
                                 localLease: OfflinePlaybackLease? = nil,
                                 skipsLocalCopies: Bool = false,
                                 resumeAt: TimeInterval = 0) async {
-        let preToken = AudioSourceAttemptTracker.shared.begin()
-        defer { AudioSourceAttemptTracker.shared.end(token: preToken) }
         // A song the user added from a file on this phone has no platform
         // address: play the copy in the app's local music folder directly,
         // and never spend a network request on it.
@@ -1294,6 +1408,8 @@ final class PlayerService: ObservableObject {
             handleUnplayable(track, reason: String(localized: "本地文件找不到了"))
             return
         }
+        let preToken = AudioSourceAttemptTracker.shared.begin()
+        defer { AudioSourceAttemptTracker.shared.end(token: preToken) }
         let settings = SettingsManager.shared
         // Resolve the real highest tier before choosing a local cache key. A
         // lower-tier prefetch must never silently override "always highest".
@@ -1344,6 +1460,26 @@ final class PlayerService: ObservableObject {
             } catch {
                 print("Audio cache lookup failed: \(error)")
             }
+        }
+
+        // 歌曲结尾前已在后台按同样顺序解析好下一首直链：切歌时直接播放，
+        // 不再等待取链，淡出淡入衔接更连贯。
+        if let preloaded = takePreloadedTrack(for: track, generation: generation) {
+            guard generation == resolveGeneration else { return }
+            AudioSourceAttemptTracker.shared.end(token: preToken)
+            servedQuality = preloaded.servedQuality
+            servedQishuiQualityOption = nil
+            reportingBitrate = preloaded.bitrate
+            isTrial = false
+            if let source = preloaded.unblockSource {
+                currentUnblockSourceID = source.id
+                unblockSource = source.displayName
+                externalQualityTitle = source.title
+                externalBitrate = source.bitrate
+            }
+            _ = await loadResolvedURL(track, url: preloaded.url, durationMS: preloaded.durationMS,
+                                      generation: generation, resumeAt: resumeAt)
+            return
         }
 
         // Without a network, the cache is the last place to look.

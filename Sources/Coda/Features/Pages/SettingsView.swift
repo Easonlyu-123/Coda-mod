@@ -107,6 +107,18 @@ struct SettingsView: View {
                     Text("一首歌播完时声音平滑淡出，下一首再淡入，让歌曲之间衔接更自然；手动切歌仍立即响应。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
+                    Picker("下一首提前加载", selection: $settings.preloadNextSeconds) {
+                        Text("关闭").tag(0)
+                        Text("结尾前 5 秒").tag(5)
+                        Text("结尾前 10 秒").tag(10)
+                        Text("结尾前 15 秒").tag(15)
+                        Text("结尾前 20 秒").tag(20)
+                        Text("结尾前 30 秒").tag(30)
+                        Text("结尾前 45 秒").tag(45)
+                    }
+                    Text("歌曲快播完时，在后台按当前音源顺序（含同时尝试音源数）预先加载下一首，播完直接接着放，衔接更顺滑。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
                 }
                 #endif
 
