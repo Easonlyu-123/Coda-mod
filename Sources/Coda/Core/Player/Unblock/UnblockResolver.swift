@@ -19,11 +19,11 @@ enum UnblockResolver {
 
     /// 单个音源（含解析与直链探活）的超时由「设置 → 音源尝试」自定义，默认 10 秒；
     /// 一轮全部失败后由上层清失败记忆从头再来，应对网络抖动。
-    static var sourceTimeout: TimeInterval {
+    @MainActor static var sourceTimeout: TimeInterval {
         TimeInterval(min(30, max(3, SettingsManager.shared.sourceAttemptSeconds)))
     }
     /// 同时并行尝试的音源个数，默认 2 个；按用户顺序每 N 个一组。
-    static var parallelCount: Int {
+    @MainActor static var parallelCount: Int {
         min(4, max(1, SettingsManager.shared.parallelSources))
     }
     static let totalTimeout: TimeInterval = 180
@@ -71,7 +71,10 @@ enum UnblockResolver {
 
         var attempted = Set<AudioSourceID>()
         guard !usable.isEmpty else { return Resolution(source: nil, attemptedSources: attempted) }
-        let (winner, failed) = await race(usable, query: query, quality: quality, onAttempt: onAttempt)
+        let (timeout, groupSize) = await MainActor.run { (sourceTimeout, parallelCount) }
+        let (winner, failed) = await race(usable, query: query, quality: quality,
+                                          timeout: timeout, groupSize: groupSize,
+                                          onAttempt: onAttempt)
         attempted.formUnion(failed)
         if let winner {
             attempted.insert(winner.id)
@@ -102,11 +105,11 @@ enum UnblockResolver {
         _ sources: [any UnblockSource],
         query: UnblockQuery,
         quality: AudioQuality,
+        timeout: TimeInterval,
+        groupSize: Int,
         onAttempt: (([AudioSourceID]) -> Void)?
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
         var failed = Set<AudioSourceID>()
-        let groupSize = parallelCount
-        let timeout = sourceTimeout
         let batches = (sources.count + groupSize - 1) / groupSize
         let deadline = Date().addingTimeInterval(max(totalTimeout, Double(batches) * timeout + 15))
         var index = 0
