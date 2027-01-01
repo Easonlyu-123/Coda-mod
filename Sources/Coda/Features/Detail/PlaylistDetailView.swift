@@ -68,6 +68,8 @@ struct PlaylistDetailView: View {
     #if os(iOS)
     @State private var showSearch = false
     #endif
+    /// 「我喜欢的音乐」本身没有封面，随机取一首红心收藏歌曲的专辑封面展示。
+    @State private var likedCoverURL: String?
 
     init(playlistID: Int, isLikedList: Bool = false, recommendationContext: RecommendationContext? = nil, onDeleted: (() -> Void)? = nil) {
         self.playlistID = playlistID
@@ -177,6 +179,16 @@ struct PlaylistDetailView: View {
         let allowNetwork = !isOffline
         await model.load(allowNetwork: allowNetwork,
                          summary: account.userPlaylists.first { $0.id == playlistID })
+        if isLikedPlaylist {
+            let covers = model.tracks.compactMap { $0.album.picUrl }.filter { !$0.isEmpty }
+            likedCoverURL = covers.randomElement()
+            if likedCoverURL == nil {
+                await LikedCoverArtworkStore.shared.refresh(account: account)
+                likedCoverURL = LikedCoverArtworkStore.shared.randomCoverURL()
+            }
+        } else {
+            likedCoverURL = nil
+        }
         refreshGate.finish(ticket, success: allowNetwork && model.errorMessage == nil && model.detail != nil)
     }
 
@@ -189,7 +201,8 @@ struct PlaylistDetailView: View {
             .id("playlistTop")
         }
         .loadingCrossfade(model.isLoading)
-        .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
+        .modifier(DetailArtworkBackground(artworkURL: isLikedPlaylist
+            ? (likedCoverURL ?? displayedDetail?.coverURL) : displayedDetail?.coverURL))
         .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "歌单"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -300,7 +313,7 @@ struct PlaylistDetailView: View {
 
     private func collectionHeader(_ detail: PlaylistDetail) -> some View {
         PlaylistHeader(
-            artworkURL: detail.coverURL,
+            artworkURL: isLikedPlaylist ? (likedCoverURL ?? detail.coverURL) : detail.coverURL,
             title: detail.name,
             subtitle: detail.creator?.nickname ?? account.provider.name,
             avatarURL: detail.creator?.avatarUrl,

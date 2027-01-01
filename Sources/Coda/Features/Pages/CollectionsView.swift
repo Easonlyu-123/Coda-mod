@@ -14,6 +14,11 @@ struct CollectionsView: View {
     @State private var isLoading = true
 
     @EnvironmentObject private var account: AccountStore
+    @StateObject private var likedCovers = LikedCoverArtworkStore.shared
+    @State private var randomCoverURL: String?
+
+    private var coverContext: LikedCoverContext { likedCovers.context(for: account) }
+    private var headerCoverURL: String? { randomCoverURL ?? account.likedAlbums.first?.picUrl }
 
     var body: some View {
         ScenePreservingScrollView {
@@ -21,8 +26,9 @@ struct CollectionsView: View {
                 if isLoading && account.likedAlbums.isEmpty && account.likedArtists.isEmpty {
                     MusicLibraryHeaderSkeleton(collectionHeader: true)
                 } else {
-                    MusicLibraryHeaderLayout(title: String(localized: "我的收藏"), icon: "heart.fill",
-                                             coverURL: account.likedAlbums.first?.picUrl) {
+                    // 随机展示一首红心收藏歌曲的专辑封面，取代原来的爱心占位图。
+                    MusicLibraryHeaderLayout(title: String(localized: "我的收藏"), icon: nil,
+                                             coverURL: headerCoverURL) {
                         Text("我的音乐")
                             .font(Theme.Typography.body.weight(.medium)).foregroundStyle(.secondary)
                     } metadata: {
@@ -96,8 +102,20 @@ struct CollectionsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .onAppear { if !account.provider.supports(.collectionAlbums) { tab = .artists } }
+        .task(id: coverContext) {
+            await likedCovers.refresh(account: account)
+            randomCoverURL = likedCovers.randomCoverURL(avoiding: randomCoverURL)
+                ?? account.likedAlbums.first?.picUrl
+        }
         .panelRefresh(key: "collections") { force in
-            await account.refreshSublists(force: force)
+            async let sublists: Void = account.refreshSublists(force: force)
+            async let covers: Void = likedCovers.refresh(account: account, force: force)
+            await sublists
+            await covers
+            await MainActor.run {
+                randomCoverURL = likedCovers.randomCoverURL(avoiding: randomCoverURL)
+                    ?? account.likedAlbums.first?.picUrl
+            }
             isLoading = false
         }
     }
