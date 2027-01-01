@@ -289,14 +289,7 @@ extension View {
     @ViewBuilder
     fileprivate func iPadDestinationBackButton() -> some View {
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            safeAreaInset(edge: .top, alignment: .leading, spacing: 12) {
-                IPadDestinationBackButton()
-                    .padding(.leading, 20)
-            }
-        } else {
-            self
-        }
+        modifier(IPadDestinationBackButtonGate())
         #else
         self
         #endif
@@ -331,24 +324,50 @@ extension View {
 }
 
 #if os(iOS)
+/// 旧 iPad 分栏布局（MainWindow 侧栏/分栏）才替换系统返回键的悬浮按钮。
+/// iPad 改用手机同款底部 Dock 后，pushed 页面直接用系统返回按钮。
+private struct IPadDestinationBackButtonGate: ViewModifier {
+    @Environment(\.mainColumnGeometry) private var mainColumnGeometry
+
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad, mainColumnGeometry != nil {
+            content
+                .safeAreaInset(edge: .top, alignment: .leading, spacing: 12) {
+                    IPadDestinationBackButton()
+                        .padding(.leading, 20)
+                }
+        } else {
+            content
+        }
+    }
+}
+
+#if os(iOS)
 private struct PageHeaderTopPadding: ViewModifier {
     var phoneLayout = PhonePageLayout()
     let defaultPadding: CGFloat
     @Environment(\.iPadChrome) private var chrome
+    @Environment(\.mainColumnGeometry) private var mainColumnGeometry
 
     func body(content: Content) -> some View {
-        content.padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !phoneLayout.isEnabled && chrome == .legacy
+        // 仅旧 iPad 分栏布局把页头顶距交给布局层处理；其余（含手机同款
+        // Dock 的 iPad 新布局）使用默认顶距。
+        content.padding(.top, UIDevice.current.userInterfaceIdiom == .pad
+                        && !phoneLayout.isEnabled && chrome == .legacy && mainColumnGeometry != nil
                         ? 0 : defaultPadding)
     }
 }
 
 private struct IPadPlayerContentInset: ViewModifier {
     @Environment(\.compactWindowLayout) private var compactWindowLayout
+    @Environment(\.mainColumnGeometry) private var mainColumnGeometry
     @Environment(\.iPadChrome) private var chrome
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if compactWindowLayout {
+        // 仅为旧 iPad 分栏布局保留播放条留白；手机同款 Dock 的布局与 iPhone
+        // 一致，内容直接延伸到浮动 Dock 下方。
+        if mainColumnGeometry == nil || compactWindowLayout {
             content
         } else if chrome == .legacy {
             content.padding(.bottom, Theme.Layout.iPadPlayerChromeClearance)

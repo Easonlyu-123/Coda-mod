@@ -47,50 +47,6 @@ extension EnvironmentValues {
     }
 }
 
-@available(iOS 26.0, *)
-private struct NativeIPadRoot: View {
-    @Binding var path: [Destination]
-
-    var body: some View {
-        MainWindow(path: $path)
-            .environment(\.iPadChrome, .native)
-    }
-}
-
-private struct LegacyIPadRoot: View {
-    @Binding var path: [Destination]
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var lastActiveSystemInsets: EdgeInsets?
-    @State private var keyboardOcclusion: CGFloat = 0
-
-    var body: some View {
-        // Keep one full-window canvas. Keyboard avoidance is applied once,
-        // explicitly, to destinations and chrome rather than to this root.
-        GeometryReader { viewport in
-            let isCompact = viewport.size.width < WindowLayout.compactWidth
-            let insets = scenePhase == .active ? viewport.safeAreaInsets
-                : (lastActiveSystemInsets ?? viewport.safeAreaInsets)
-            MainWindow(path: $path)
-                .environment(\.iPadChrome, .legacy)
-                .environment(\.legacyIPadSystemInsets, insets)
-                .environment(\.legacyIPadKeyboardOverlap,
-                             max(0, keyboardOcclusion - insets.bottom))
-                .ignoresSafeArea(.container, edges: isCompact ? [] : .vertical)
-                .onAppear {
-                    if scenePhase == .active { lastActiveSystemInsets = viewport.safeAreaInsets }
-                }
-                .onChange(of: viewport.safeAreaInsets) { next in
-                    if scenePhase == .active { lastActiveSystemInsets = next }
-                }
-                .onChange(of: scenePhase) { phase in
-                    if phase == .active { lastActiveSystemInsets = viewport.safeAreaInsets }
-                }
-        }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
-        .background(LegacyIPadKeyboardObserver(occlusion: $keyboardOcclusion))
-    }
-}
-
 @MainActor
 private protocol LegacyKeyboardSafeAreaHosting {
     func configureLegacySafeArea(ownsContainerInsets: Bool, preservesContainerInsets: Bool)
@@ -829,7 +785,6 @@ public struct IOSMainWindow: View {
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
-    @State private var iPadPath: [Destination] = []
 
     public init() {}
 
@@ -841,7 +796,7 @@ public struct IOSMainWindow: View {
             .environmentObject(player)
             .environmentObject(account)
         .onChange(of: account.sessionRevision) { _ in
-            homePath = []; searchPath = []; libraryPath = []; iPadPath = []
+            homePath = []; searchPath = []; libraryPath = []
         }
             .environmentObject(settings)
             .environmentObject(toasts)
@@ -1048,27 +1003,22 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var appContent: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            if #available(iOS 26.0, *) {
-                NativeIPadRoot(path: $iPadPath)
-            } else {
-                LegacyIPadRoot(path: $iPadPath)
-            }
-        } else {
-            // 0.1.6 曾在这里给 tabInterface 垫主题背景，但没用：TabView 和
-            // NavigationStack 底下是 UIKit 容器，会涂不透明系统底色盖住它。
-            // 主题背景现在画在 tabStack 里、每个标签页的页面上。
-            tabInterface
-                .overlay {
-                    if settings.showMainWindowAmbientBackground {
-                        MainWindowAmbientBackground(
-                            colors: artworkStore.colors,
-                            intensity: settings.mainWindowAmbientBackgroundIntensity
-                        )
-                        .ignoresSafeArea()
-                    }
+        // iPad 也走手机同款底部 Dock（iOS 26 的系统 TabView 在 iPadOS 上
+        // 把标签渲染成顶部工具栏，与 Apple Music 式底部 Dock 不符），不再
+        // 使用左侧边栏的 MainWindow 分栏布局。
+        // 0.1.6 曾在这里给 tabInterface 垫主题背景，但没用：TabView 和
+        // NavigationStack 底下是 UIKit 容器，会涂不透明系统底色盖住它。
+        // 主题背景现在画在 tabStack 里、每个标签页的页面上。
+        tabInterface
+            .overlay {
+                if settings.showMainWindowAmbientBackground {
+                    MainWindowAmbientBackground(
+                        colors: artworkStore.colors,
+                        intensity: settings.mainWindowAmbientBackgroundIntensity
+                    )
+                    .ignoresSafeArea()
                 }
-        }
+            }
     }
 
     private func nowPlayingPresentation(
@@ -1092,7 +1042,10 @@ public struct IOSMainWindow: View {
     @ViewBuilder
     private var tabInterface: some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom != .pad {
+            // iPhone：iOS 26 系统液态玻璃 Dock（可收起圆球 + 搜索圆球）。
+            // iPad 上系统 TabView 会把标签放到顶部工具栏，因此 iPad 走下面的
+            // 自绘玻璃 Dock，视觉同为底部液态玻璃胶囊。
             iOS26TabInterface
         } else {
             customTabInterface
@@ -1225,11 +1178,7 @@ public struct IOSMainWindow: View {
 
     private func openDestination(_ destination: Destination) {
         player.showNowPlaying = false
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            iPadPath.appendIfNotCurrent(destination)
-            return
-        }
-
+        // iPad 与 iPhone 一致：跳转目标推入当前标签页的导航栈。
         let path = binding(for: selectedTab)
         var destinations = path.wrappedValue
         destinations.appendIfNotCurrent(destination)
