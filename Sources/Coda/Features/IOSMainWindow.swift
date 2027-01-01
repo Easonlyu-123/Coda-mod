@@ -1123,6 +1123,12 @@ public struct IOSMainWindow: View {
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
             ))
+            .overlay {
+                // iOS 26 会把 SwiftUI 标签视图拍成模板图、选中稳定后按系统 tint 重绘，
+                // 单靠 foregroundStyle 会掉色；在 UIKit 层补锁选中文字与图标颜色。
+                IOSTabBarAccentFixer(selectedTab: selectedTab, accent: Theme.accent)
+                    .allowsHitTesting(false)
+            }
     }
 
     @available(iOS 26.0, *)
@@ -1136,10 +1142,8 @@ public struct IOSMainWindow: View {
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
-                // iOS 26 会缓存标签视图并给 person.crop.circle 套 .fill + palette，
-                // 导致拖动时着色、松手选中后又掉色。显式给图标内层上色，
-                // 用 .symbolVariants(.none) 保留原来的线性外观，
-                // 再以选中态作为 id 强制刷新缓存。
+                // 保持原来的线性 person.crop.circle；选中时用已着色的
+                // alwaysOriginal 图标，避免 iOS 26 选中稳定后掉色。
                 iosTabLabel("我的", systemImage: "person.crop.circle",
                             isSelected: selectedTab == .library)
             }
@@ -1190,28 +1194,38 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 「推荐」仍沿用系统 tint 着色；「我的」因 iOS 26 会缓存标签视图、并在
-    /// 选中稳定后以 palette 覆盖外层前景色，需要把着色直接写到图标内层，
-    /// 并用选中态作为视图 id 强制刷新，保证拖动和松手后都稳定显示主题色。
+    /// 「推荐」沿用系统 tint；「我的」在 iOS 26 下会被转成模板图并按系统 tint
+    /// 重绘（拖动时高亮着色、松手选中后又掉色）。选中态改用预先着色的
+    /// alwaysOriginal 线性 SF Symbol，绕开系统的模板重着色。
     @ViewBuilder
     private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool? = nil) -> some View {
         if let isSelected {
-            let color = isSelected
+            let color: AnyShapeStyle = isSelected
                 ? AnyShapeStyle(Theme.accent)
                 : AnyShapeStyle(.primary.opacity(0.65))
             Label {
                 Text(title).foregroundStyle(color)
             } icon: {
-                Image(systemName: systemImage)
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(color)
+                if isSelected {
+                    Image(uiImage: Self.tabBarAccentImage(systemImage, color: Theme.accent))
+                } else {
+                    Image(systemName: systemImage)
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(color)
+                }
             }
             .environment(\.symbolVariants, .none)
-            .id("\(systemImage)-\(isSelected)")
         } else {
             Label(title, systemImage: systemImage)
                 .symbolRenderingMode(.monochrome)
         }
+    }
+
+    /// 线性 SF Symbol + 主题色 + alwaysOriginal：TabView 不会再按系统 tint 覆盖。
+    private static func tabBarAccentImage(_ name: String, color: Color) -> UIImage {
+        let config = UIImage.SymbolConfiguration(weight: .regular)
+        let base = UIImage(systemName: name, withConfiguration: config) ?? UIImage()
+        return base.withTintColor(UIColor(color), renderingMode: .alwaysOriginal)
     }
     #endif
 
@@ -1359,6 +1373,105 @@ private struct IOSMiniPlayerAccessory: View {
     }
 }
 #endif
+
+/// iOS 26 TabView 会把 SwiftUI label 里的前景色拍成模板图，选中稳定后再按
+/// 系统 tint 重绘，导致「我的」拖动时着色、松手后掉色。这个探针在 UIKit 层
+/// 把选中文字颜色和「我的」图标锁定为主题色，同时保留系统液态玻璃材质。
+@available(iOS 26.0, *)
+private struct IOSTabBarAccentFixer: UIViewRepresentable {
+    let selectedTab: IOSTab
+    let accent: Color
+
+    func makeUIView(context: Context) -> TabBarAccentProbeView {
+        let view = TabBarAccentProbeView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: TabBarAccentProbeView, context: Context) {
+        uiView.selectedTab = selectedTab
+        uiView.accent = accent
+        uiView.apply(force: true)
+    }
+}
+
+@available(iOS 26.0, *)
+private final class TabBarAccentProbeView: UIView {
+    var selectedTab: IOSTab = .home
+    var accent: Color = Theme.accent
+    private var lastSignature: String?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        apply(force: true)
+        guard window != nil else { return }
+        // TabView 在首次布局、滚动收起/展开时会重建标签快照，补刷几次。
+        for delay in [0.15, 0.5, 1.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.apply(force: true)
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        apply(force: false)
+    }
+
+    func apply(force: Bool) {
+        guard let bar = Self.findTabBar(from: self), let items = bar.items, !items.isEmpty else { return }
+        let uiAccent = UIColor(accent)
+        let signature = "\(String(describing: selectedTab))-\(uiAccent.description)-\(items.count)"
+        if !force && signature == lastSignature { return }
+        lastSignature = signature
+
+        // 只改选中态文字属性，保留系统默认 appearance 的液态玻璃背景与材质。
+        let selectedAttrs: [NSAttributedString.Key: Any] = [.foregroundColor: uiAccent]
+        var standard = bar.standardAppearance
+        standard.stackedLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+        standard.inlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+        standard.compactInlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+        bar.standardAppearance = standard
+
+        var edge = bar.scrollEdgeAppearance ?? standard
+        edge.stackedLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+        edge.inlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+        edge.compactInlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+        bar.scrollEdgeAppearance = edge
+
+        // 图标兜底：直接给「我的」设定已着色的 alwaysOriginal 线性图标。
+        let config = UIImage.SymbolConfiguration(weight: .regular)
+        let tinted = UIImage(systemName: "person.crop.circle", withConfiguration: config)?
+            .withTintColor(uiAccent, renderingMode: .alwaysOriginal)
+        for item in items where item.title == "我的" {
+            if let tinted { item.selectedImage = tinted }
+        }
+    }
+
+    private static func findTabBar(from view: UIView) -> UITabBar? {
+        var ancestor = view.superview
+        while let current = ancestor {
+            if let bar = current as? UITabBar, !bar.isHidden { return bar }
+            for sibling in current.subviews {
+                if let bar = findTabBarRecursively(sibling), !bar.isHidden { return bar }
+            }
+            ancestor = current.superview
+        }
+        if let window = view.window {
+            return findTabBarRecursively(window)
+        }
+        return nil
+    }
+
+    private static func findTabBarRecursively(_ view: UIView) -> UITabBar? {
+        if let bar = view as? UITabBar, !bar.isHidden { return bar }
+        for subview in view.subviews {
+            if let bar = findTabBarRecursively(subview), !bar.isHidden { return bar }
+        }
+        return nil
+    }
+}
 
 extension View {
     @ViewBuilder
