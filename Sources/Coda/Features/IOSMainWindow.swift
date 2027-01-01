@@ -767,6 +767,8 @@ public struct IOSMainWindow: View {
     @State private var pendingPlayerDestination: (() -> Void)?
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
+    /// 未被强制 compact 覆盖前的真实水平尺寸类：iPad 上页面内容仍按宽屏排版。
+    @Environment(\.horizontalSizeClass) private var originalHorizontalSizeClass
 
     /// The app's intended scheme, read on this ancestor so the search-active
     /// tab environment can't invert it (#31).
@@ -1042,10 +1044,10 @@ public struct IOSMainWindow: View {
     @ViewBuilder
     private var tabInterface: some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom != .pad {
-            // iPhone：iOS 26 系统液态玻璃 Dock（可收起圆球 + 搜索圆球）。
-            // iPad 上系统 TabView 会把标签放到顶部工具栏，因此 iPad 走下面的
-            // 自绘玻璃 Dock，视觉同为底部液态玻璃胶囊。
+        if #available(iOS 26.0, *) {
+            // iPhone 与 iPad 共用 iOS 26 系统液态玻璃 Dock：
+            // iPad 上在 TabView 层覆盖 compact 尺寸类，强制底部浮动栏而非顶部工具栏；
+            // 各页内容再恢复真实尺寸类，保留 iPad 宽屏排版。
             iOS26TabInterface
         } else {
             customTabInterface
@@ -1072,6 +1074,14 @@ public struct IOSMainWindow: View {
                 IOSTabBarAccentFixer(selectedTab: selectedTab, accent: Theme.accent)
                     .allowsHitTesting(false)
             }
+            // iPadOS 26 默认把 TabView 渲染成顶部浮动标签/侧栏；覆盖为 compact
+            // 让系统走与 iPhone 相同的底部 Liquid Glass Dock（含滚动收起、
+            // 独立搜索圆球与 bottomAccessory 迷你播放条）。页面内容在 tabStack
+            // 内恢复真实 horizontalSizeClass，保持 iPad 宽屏排版。
+            .environment(\.horizontalSizeClass, UserInterfaceSizeClass.compact)
+            // 让 iPad 不再命中旧分栏布局专属的 pad/legacy 行为（如提交搜索时
+            // 额外收起键盘），与 iPhone 操作一致。
+            .environment(\.iPadChrome, .native)
     }
 
     @available(iOS 26.0, *)
@@ -1199,6 +1209,9 @@ public struct IOSMainWindow: View {
             content()
                 .background(CodaThemeBackgroundView())
                 .appDestinations()
+                // 恢复真实尺寸类：iPad 上 TabView 为强制底部 Dock 覆盖了 compact，
+                // 页面内部（含 push 出的详情页）仍按 iPad 的 regular 排版。
+                .environment(\.horizontalSizeClass, originalHorizontalSizeClass)
         }
     }
 

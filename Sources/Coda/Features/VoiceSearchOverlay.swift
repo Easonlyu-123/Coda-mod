@@ -282,16 +282,39 @@ struct VoiceSearchLongPressInjector: UIViewRepresentable {
         ) -> Bool { true }
 
         private static func isSearchButtonArea(_ point: CGPoint, in window: UIWindow) -> Bool {
+            // 优先按真实 UITabBar 的窗口坐标定位搜索圆球：iPad 上的浮动 Dock
+            // 宽度与 iPhone 不同，固定按整屏宽度推算会偏离。
+            if let bar = tabBar(in: window) {
+                let frame = bar.convert(bar.bounds, to: window)
+                if frame.width > 80, frame.height > 20 {
+                    let centerY = frame.midY
+                    // 展开态：三键 Dock 中最右的「搜索」
+                    let expanded = CGPoint(x: frame.minX + frame.width * 5 / 6, y: centerY)
+                    if hypot(point.x - expanded.x, point.y - expanded.y) <= 36 { return true }
+                    // 收起态：最右侧独立搜索圆球
+                    let trailing = CGPoint(x: frame.maxX - 28, y: centerY)
+                    return hypot(point.x - trailing.x, point.y - trailing.y) <= 36
+                }
+            }
             let width = window.bounds.width
             let height = window.bounds.height
             let bottom = window.safeAreaInsets.bottom
             let centerY = height - bottom - 30
-            // 收起态：最右侧独立搜索圆球
             let trailing = CGPoint(x: width - 34, y: centerY)
             if hypot(point.x - trailing.x, point.y - trailing.y) <= 32 { return true }
-            // 展开态：三键 Dock 中最右的「搜索」
             let expanded = CGPoint(x: width - width / 6, y: centerY)
             return hypot(point.x - expanded.x, point.y - expanded.y) <= 32
+        }
+
+        private static func tabBar(in window: UIWindow) -> UITabBar? {
+            func find(_ view: UIView) -> UITabBar? {
+                if let bar = view as? UITabBar, !bar.isHidden, bar.alpha > 0.1 { return bar }
+                for child in view.subviews {
+                    if let found = find(child) { return found }
+                }
+                return nil
+            }
+            return find(window)
         }
     }
 }
