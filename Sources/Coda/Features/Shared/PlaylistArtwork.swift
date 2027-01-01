@@ -35,6 +35,10 @@ struct PlaylistArtwork: View {
     var animated = true
     @State private var resolvedURL: URL?
     @State private var resolvedID: Int?
+    /// 「我喜欢的音乐」卡片也改用随机红心收藏歌曲的专辑封面，不再显示默认爱心图。
+    @StateObject private var likedCovers = LikedCoverArtworkStore.shared
+    @State private var likedCoverString: String?
+    @State private var likedCoverResolved = false
 
     init(coverURL: URL?, playlistID: Int?, pixelSize: Int = 384, animated: Bool = true) {
         self.coverURL = coverURL
@@ -49,14 +53,38 @@ struct PlaylistArtwork: View {
     }
 
     var body: some View {
-        CachedAsyncImage(url: coverURL ?? (resolvedID == playlistID ? resolvedURL : nil), animated: animated)
+        CachedAsyncImage(url: displayedURL, animated: animated)
             .task(id: lookupKey) {
-                guard coverURL == nil, let playlistID else { return }
+                guard isLikedSongsPlaylist else { return }
+                likedCoverString = nil
+                likedCoverResolved = false
+                await likedCovers.refresh(account: AccountStore.shared)
+                guard !Task.isCancelled else { return }
+                likedCoverString = likedCovers.randomCoverURL(avoiding: likedCoverString)
+                likedCoverResolved = true
+            }
+            .task(id: lookupKey) {
+                guard coverURL == nil, let playlistID, !isLikedSongsPlaylist else { return }
                 let result = await PlaylistArtworkStore.shared.cover(id: playlistID)
                 guard !Task.isCancelled else { return }
                 resolvedURL = result?.resizedImageURL(pixelSize)
                 resolvedID = playlistID
             }
+    }
+
+    @MainActor
+    private var isLikedSongsPlaylist: Bool {
+        guard let playlistID else { return false }
+        return AccountStore.shared.likedSongsPlaylist?.id == playlistID
+    }
+
+    @MainActor
+    private var displayedURL: URL? {
+        if isLikedSongsPlaylist {
+            guard likedCoverResolved else { return nil }
+            return likedCoverString?.resizedImageURL(pixelSize) ?? coverURL
+        }
+        return coverURL ?? (resolvedID == playlistID ? resolvedURL : nil)
     }
 
     private var lookupKey: String {
