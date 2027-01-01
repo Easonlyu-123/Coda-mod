@@ -99,12 +99,12 @@ enum UnblockResolver {
         onAttempt: ((AudioSourceID) -> Void)?
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
         var failed = Set<AudioSourceID>()
-        let budget = sources.reduce(0.0) { $0 + sourceTimeout }
+        let budget = Double(sources.count) * sourceTimeout
         let deadline = Date().addingTimeInterval(max(totalTimeout, budget + 15))
         for source in sources {
             guard !Task.isCancelled, Date() < deadline else { break }
             onAttempt?(source.id)
-            let winner = await withTimeout(sourceTimeout) { () -> ResolvedAudioSource? in
+            let winner = try? await withTimeout(sourceTimeout) { () -> ResolvedAudioSource? in
                 guard let stream = await attempt(source, query: query, quality: quality),
                       await isPlayable(stream.url) else { return nil }
                 return ResolvedAudioSource(id: source.id, url: stream.url, quality: stream.quality,
