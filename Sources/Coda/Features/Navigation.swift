@@ -342,7 +342,6 @@ private struct IPadDestinationBackButtonGate: ViewModifier {
     }
 }
 
-#if os(iOS)
 private struct PageHeaderTopPadding: ViewModifier {
     var phoneLayout = PhonePageLayout()
     let defaultPadding: CGFloat
