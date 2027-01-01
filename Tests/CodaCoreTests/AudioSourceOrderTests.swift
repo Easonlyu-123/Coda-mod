@@ -62,4 +62,14 @@ struct AudioSourceOrderTests {
         #expect(!tracker.isAttempting)
         #expect(tracker.currentName == nil)
     }
+
+    @MainActor
+    @Test func attemptTrackerShowsEveryParallelSource() {
+        let tracker = AudioSourceAttemptTracker.shared
+        let token = tracker.begin()
+        tracker.attempt([.lxMusic, .pyncmd], token: token)
+        #expect(tracker.currentName?.contains("洛雪解析") == true)
+        #expect(tracker.currentName?.contains("pyncmd 镜像") == true)
+        tracker.end(token: token)
+    }
 }

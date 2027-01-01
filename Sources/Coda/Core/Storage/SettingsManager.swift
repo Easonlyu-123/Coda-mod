@@ -112,6 +112,8 @@ final class SettingsManager: ObservableObject {
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
         static let coverReactiveColors = "settings.coverReactiveColors"
         static let songFadeSeconds = "settings.songFadeSeconds"
+        static let sourceAttemptSeconds = "settings.sourceAttemptSeconds"
+        static let parallelSources = "settings.parallelSources"
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
@@ -290,6 +292,16 @@ final class SettingsManager: ObservableObject {
     @Published var songFadeSeconds: Double {
         didSet { UserDefaults.standard.set(songFadeSeconds, forKey: Keys.songFadeSeconds) }
     }
+
+    /// 单个音源（解析 + 直链探活）的最长尝试秒数，可自定义。
+    @Published var sourceAttemptSeconds: Int {
+        didSet { UserDefaults.standard.set(sourceAttemptSeconds, forKey: Keys.sourceAttemptSeconds) }
+    }
+
+    /// 同时并行尝试的音源个数：按统一顺序两两（或 N 个）一组并行。
+    @Published var parallelSources: Int {
+        didSet { UserDefaults.standard.set(parallelSources, forKey: Keys.parallelSources) }
+    }
     private init() {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
@@ -339,5 +351,7 @@ final class SettingsManager: ObservableObject {
         )
         coverReactiveColors = defaults.object(forKey: Keys.coverReactiveColors) as? Bool ?? true
         songFadeSeconds = defaults.object(forKey: Keys.songFadeSeconds) as? Double ?? 2
+        sourceAttemptSeconds = min(30, max(3, defaults.object(forKey: Keys.sourceAttemptSeconds) as? Int ?? 10))
+        parallelSources = min(4, max(1, defaults.object(forKey: Keys.parallelSources) as? Int ?? 2))
     }
 }

@@ -2,8 +2,8 @@ import Foundation
 import os.log
 
 /// Finds a full-length stream for a track its own platform will not play.
-/// 所有内置音源与用户导入的 JS 音源按「设置 → 音源顺序」中的统一顺序严格依次尝试；
-/// 一个音源失败或返回的 CDN 链接失效时，立即换下一个，全部试完才报告播放失败。
+/// 所有内置音源与用户导入的 JS 音源按「设置 → 音源顺序」中的统一顺序分组尝试；
+/// 每组内的音源并行解析，谁先成功就用谁，本组全失败再进入下一组。
 enum UnblockResolver {
     enum Purpose {
         case playback
@@ -17,9 +17,15 @@ enum UnblockResolver {
         let attemptedSources: Set<AudioSourceID>
     }
 
-    /// 单个音源（含解析与直链探活）最多尝试 10 秒，超时立刻换下一个；
+    /// 单个音源（含解析与直链探活）的超时由「设置 → 音源尝试」自定义，默认 10 秒；
     /// 一轮全部失败后由上层清失败记忆从头再来，应对网络抖动。
-    static let sourceTimeout: TimeInterval = 10
+    static var sourceTimeout: TimeInterval {
+        TimeInterval(min(30, max(3, SettingsManager.shared.sourceAttemptSeconds)))
+    }
+    /// 同时并行尝试的音源个数，默认 2 个；按用户顺序每 N 个一组。
+    static var parallelCount: Int {
+        min(4, max(1, SettingsManager.shared.parallelSources))
+    }
     static let totalTimeout: TimeInterval = 180
 
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
@@ -37,7 +43,7 @@ enum UnblockResolver {
         quality: AudioQuality,
         excluding excluded: Set<AudioSourceID> = [],
         purpose: Purpose = .playback,
-        onAttempt: ((AudioSourceID) -> Void)? = nil
+        onAttempt: (([AudioSourceID]) -> Void)? = nil
     ) async -> Resolution {
         let query = UnblockQuery(track: track)
         let origin = AudioSourceID(platform: query.origin)
@@ -89,31 +95,58 @@ enum UnblockResolver {
         return AudioQualityOption.unified(options)
     }
 
-    /// Try sources strictly in the user's priority order. Each source gets a
-    /// hard 10-second budget covering both lookup and URL validation; a slow
-    /// source is never allowed to stall the round.
+    /// Try sources in the user's priority order, N at a time. Each source gets
+    /// the configured hard budget covering both lookup and URL validation; a
+    /// slow source is never allowed to stall the round.
     private static func race(
         _ sources: [any UnblockSource],
         query: UnblockQuery,
         quality: AudioQuality,
-        onAttempt: ((AudioSourceID) -> Void)?
+        onAttempt: (([AudioSourceID]) -> Void)?
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
         var failed = Set<AudioSourceID>()
-        let budget = Double(sources.count) * sourceTimeout
-        let deadline = Date().addingTimeInterval(max(totalTimeout, budget + 15))
-        for source in sources {
+        let groupSize = parallelCount
+        let timeout = sourceTimeout
+        let batches = (sources.count + groupSize - 1) / groupSize
+        let deadline = Date().addingTimeInterval(max(totalTimeout, Double(batches) * timeout + 15))
+        var index = 0
+        while index < sources.count {
             guard !Task.isCancelled, Date() < deadline else { break }
-            onAttempt?(source.id)
-            let winner = try? await withTimeout(sourceTimeout) { () -> ResolvedAudioSource? in
-                guard let stream = await attempt(source, query: query, quality: quality),
-                      await isPlayable(stream.url) else { return nil }
-                return ResolvedAudioSource(id: source.id, url: stream.url, quality: stream.quality,
-                                           bitrate: stream.bitrate, title: stream.title)
+            let batch = Array(sources[index..<min(index + groupSize, sources.count)])
+            index += batch.count
+            onAttempt?(batch.map(\.id))
+            if let winner = await raceBatch(batch, query: query, quality: quality, timeout: timeout) {
+                return (winner, failed)
             }
-            if let winner { return (winner, failed) }
-            failed.insert(source.id)
+            failed.formUnion(batch.map(\.id))
         }
         return (nil, failed)
+    }
+
+    /// 同组音源并行解析与探活，先成功者胜出并立即取消其余任务。
+    private static func raceBatch(
+        _ batch: [any UnblockSource],
+        query: UnblockQuery,
+        quality: AudioQuality,
+        timeout: TimeInterval
+    ) async -> ResolvedAudioSource? {
+        await withTaskGroup(of: ResolvedAudioSource?.self) { group in
+            for source in batch {
+                group.addTask {
+                    try? await withTimeout(timeout) { () -> ResolvedAudioSource? in
+                        guard let stream = await attempt(source, query: query, quality: quality),
+                              await isPlayable(stream.url) else { return nil }
+                        return ResolvedAudioSource(id: source.id, url: stream.url, quality: stream.quality,
+                                                   bitrate: stream.bitrate, title: stream.title)
+                    }
+                }
+            }
+            defer { group.cancelAll() }
+            while let result = await group.next() {
+                if let winner = result { return winner }
+            }
+            return nil
+        }
     }
 
     /// A HEAD probe only rejects links that are definitively gone (404/410).

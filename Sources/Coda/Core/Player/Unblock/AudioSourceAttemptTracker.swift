@@ -31,10 +31,19 @@ final class AudioSourceAttemptTracker: ObservableObject {
     }
 
     func attempt(_ id: AudioSourceID, token: UUID) {
-        guard activeToken == token else { return }
-        currentName = String(localized: "正在尝试 \(id.displayName)")
+        attempt([id], token: token)
+    }
+
+    /// 同时尝试多个音源时把它们的名字都显示出来，随分组实时刷新。
+    func attempt(_ ids: [AudioSourceID], token: UUID) {
+        guard activeToken == token, !ids.isEmpty else { return }
+        let names = ids.map(\.displayName)
+        let text = names.count == 1
+            ? String(localized: "正在尝试 \(names[0])")
+            : String(localized: "正在同时尝试 \(names.joined(separator: "、"))")
+        currentName = text
         isAttempting = true
-        ToastCenter.shared.setSourceAttempt(currentName)
+        ToastCenter.shared.setSourceAttempt(text)
     }
 
     func end(token: UUID) {

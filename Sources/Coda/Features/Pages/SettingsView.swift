@@ -74,6 +74,27 @@ struct SettingsView: View {
                     .pageFormNavigationRow()
                 }
 
+                Section("音源尝试") {
+                    Picker("单个音源尝试时长", selection: $settings.sourceAttemptSeconds) {
+                        Text("3 秒").tag(3)
+                        Text("5 秒").tag(5)
+                        Text("8 秒").tag(8)
+                        Text("10 秒").tag(10)
+                        Text("15 秒").tag(15)
+                        Text("20 秒").tag(20)
+                        Text("30 秒").tag(30)
+                    }
+                    Picker("同时尝试音源数", selection: $settings.parallelSources) {
+                        Text("逐个尝试").tag(1)
+                        Text("同时 2 个").tag(2)
+                        Text("同时 3 个").tag(3)
+                        Text("同时 4 个").tag(4)
+                    }
+                    Text("按音源顺序分组：同一组的音源同时尝试，谁先成功就用谁；这一组都失败再试下一组，找源更快。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 #if os(iOS)
                 Section("播放") {
                     Picker("歌曲过渡", selection: $settings.songFadeSeconds) {

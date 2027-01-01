@@ -1461,8 +1461,8 @@ final class PlayerService: ObservableObject {
                 track,
                 quality: SettingsManager.shared.preferredPlaybackQuality,
                 excluding: attemptedUnblockSources,
-                onAttempt: { id in
-                    Task { @MainActor in tracker.attempt(id, token: token) }
+                onAttempt: { ids in
+                    Task { @MainActor in tracker.attempt(ids, token: token) }
                 }
             )
             attemptedUnblockSources.formUnion(resolution.attemptedSources)
