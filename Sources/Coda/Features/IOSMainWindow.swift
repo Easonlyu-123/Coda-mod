@@ -1403,10 +1403,13 @@ private final class TabBarAccentProbeView: UIView {
         bar.scrollEdgeAppearance = edge
 
         // 图标兜底：直接给「我的」设定已着色的 alwaysOriginal 线性图标。
+        // 少数系统语言/快照时机下 item.title 可能为空，按顺序兜底取第二项（推荐、我的、搜索）。
         let config = UIImage.SymbolConfiguration(weight: .regular)
         let tinted = UIImage(systemName: "person.crop.circle", withConfiguration: config)?
             .withTintColor(uiAccent, renderingMode: .alwaysOriginal)
-        for item in items where item.title == "我的" {
+        let named = items.filter { $0.title == "我的" }
+        let targets = named.isEmpty ? (items.count > 1 ? [items[1]] : []) : named
+        for item in targets {
             if let tinted { item.selectedImage = tinted }
         }
     }
