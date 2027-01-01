@@ -915,13 +915,18 @@ struct ToastOverlay: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
             ZStack {
-                if enabled, let toast = center.current {
+                if enabled, let attempt = center.sourceAttempt {
+                    ToastView(toast: Toast(message: attempt))
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .padding(.top, topPadding)
+                } else if enabled, let toast = center.current {
                     ToastView(toast: toast)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .padding(.top, topPadding)
                 }
             }
             .allowsHitTesting(false)
+            .animation(.spring(duration: 0.3), value: center.sourceAttempt)
             .animation(.spring(duration: 0.3), value: center.current)
         }
     }

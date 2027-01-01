@@ -803,7 +803,6 @@ public struct IOSMainWindow: View {
     @StateObject private var account = AccountStore.shared
     @StateObject private var settings = SettingsManager.shared
     @StateObject private var toasts = ToastCenter.shared
-    @StateObject private var sourceTracker = AudioSourceAttemptTracker.shared
     @StateObject private var updater = IOSUpdater.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
     #if os(iOS)
@@ -877,25 +876,16 @@ public struct IOSMainWindow: View {
             .modifier(FirstLaunchOnboarding())
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
-                    // 音源切换时实时显示当前正在尝试哪个音源，播放页内同样可见。
-                    if sourceTracker.isAttempting, let name = sourceTracker.currentName {
-                        HStack(spacing: 7) {
-                            ProgressView()
-                                .progressViewStyle(.circular)
-                                .controlSize(.small)
-                            Text(name)
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
+                    // 与「已使用 XX 音源」一致：复用 ToastView 的液态玻璃材质；
+                    // 播放页由 ToastOverlay 呈现同一条提示。
+                    if !player.showNowPlaying {
+                        if let attempt = toasts.sourceAttempt {
+                            ToastView(toast: Toast(message: attempt))
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        } else if let toast = toasts.current {
+                            ToastView(toast: toast)
+                                .transition(.move(edge: .top).combined(with: .opacity))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    if !player.showNowPlaying, let toast = toasts.current {
-                        ToastView(toast: toast)
-                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     if !player.hasCurrentTrack {
                         PlaybackHandoffBanner()
@@ -904,8 +894,8 @@ public struct IOSMainWindow: View {
                 .padding(.top, 8)
                 .allowsHitTesting(false)
             }
+            .animation(.spring(duration: 0.3), value: toasts.sourceAttempt)
             .animation(.spring(duration: 0.3), value: toasts.current)
-            .animation(.spring(duration: 0.25), value: sourceTracker.currentName)
             .animation(.spring(duration: 0.35), value: player.hasCurrentTrack)
             #if os(iOS)
             // 长按搜索圆球 0.4 秒进入语音搜歌；短按仍由系统搜索圆球响应。
@@ -1142,10 +1132,11 @@ public struct IOSMainWindow: View {
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
-                // 保持原来的线性 person.crop.circle；选中时用已着色的
-                // alwaysOriginal 图标，避免 iOS 26 选中稳定后掉色。
-                iosTabLabel("我的", systemImage: "person.crop.circle",
-                            isSelected: selectedTab == .library)
+                // 文字沿用系统 tint 才能稳定着色；线性图标由 IOSTabBarAccentFixer
+                // 在 UITabBar 层设为 alwaysOriginal 主题色，避免 iOS 26 选中后掉色/变实心。
+                Label("我的", systemImage: "person.crop.circle")
+                    .symbolRenderingMode(.monochrome)
+                    .environment(\.symbolVariants, .none)
             }
             // `.search` role 让系统把搜索渲染为与左侧选中圆球同级的独立
             // 液态玻璃圆球（位于 bottomAccessory 胶囊之外）：iOS 27 展开态
@@ -1194,38 +1185,9 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 「推荐」沿用系统 tint；「我的」在 iOS 26 下会被转成模板图并按系统 tint
-    /// 重绘（拖动时高亮着色、松手选中后又掉色）。选中态改用预先着色的
-    /// alwaysOriginal 线性 SF Symbol，绕开系统的模板重着色。
-    @ViewBuilder
-    private func iosTabLabel(_ title: String, systemImage: String, isSelected: Bool? = nil) -> some View {
-        if let isSelected {
-            let color: AnyShapeStyle = isSelected
-                ? AnyShapeStyle(Theme.accent)
-                : AnyShapeStyle(.primary.opacity(0.65))
-            Label {
-                Text(title).foregroundStyle(color)
-            } icon: {
-                if isSelected {
-                    Image(uiImage: Self.tabBarAccentImage(systemImage, color: Theme.accent))
-                } else {
-                    Image(systemName: systemImage)
-                        .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(color)
-                }
-            }
-            .environment(\.symbolVariants, .none)
-        } else {
-            Label(title, systemImage: systemImage)
-                .symbolRenderingMode(.monochrome)
-        }
-    }
-
-    /// 线性 SF Symbol + 主题色 + alwaysOriginal：TabView 不会再按系统 tint 覆盖。
-    private static func tabBarAccentImage(_ name: String, color: Color) -> UIImage {
-        let config = UIImage.SymbolConfiguration(weight: .regular)
-        let base = UIImage(systemName: name, withConfiguration: config) ?? UIImage()
-        return base.withTintColor(UIColor(color), renderingMode: .alwaysOriginal)
+    private func iosTabLabel(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .symbolRenderingMode(.monochrome)
     }
     #endif
 

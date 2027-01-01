@@ -19,6 +19,7 @@ final class AudioSourceAttemptTracker: ObservableObject {
         activeToken = token
         currentName = String(localized: "正在准备音源…")
         isAttempting = true
+        ToastCenter.shared.setSourceAttempt(currentName)
         return token
     }
 
@@ -26,12 +27,14 @@ final class AudioSourceAttemptTracker: ObservableObject {
         guard activeToken == token else { return }
         currentName = message
         isAttempting = true
+        ToastCenter.shared.setSourceAttempt(currentName)
     }
 
     func attempt(_ id: AudioSourceID, token: UUID) {
         guard activeToken == token else { return }
         currentName = String(localized: "正在尝试 \(id.displayName)")
         isAttempting = true
+        ToastCenter.shared.setSourceAttempt(currentName)
     }
 
     func end(token: UUID) {
@@ -39,6 +42,7 @@ final class AudioSourceAttemptTracker: ObservableObject {
         activeToken = nil
         currentName = nil
         isAttempting = false
+        ToastCenter.shared.setSourceAttempt(nil)
     }
 
     /// 切歌或停止播放时立即清除上一首的提示。
@@ -46,5 +50,6 @@ final class AudioSourceAttemptTracker: ObservableObject {
         activeToken = nil
         currentName = nil
         isAttempting = false
+        ToastCenter.shared.setSourceAttempt(nil)
     }
 }

@@ -436,6 +436,9 @@ final class ToastCenter: ObservableObject {
     static let shared = ToastCenter()
 
     @Published var current: Toast?
+    /// 播放解析期间常驻显示「正在尝试 XX 音源」，随换源实时刷新；
+    /// 复用 ToastView 的液态玻璃样式，并同步出现在播放页。
+    @Published private(set) var sourceAttempt: String?
     private var dismissTask: Task<Void, Never>?
 
     private init() {}
@@ -448,6 +451,11 @@ final class ToastCenter: ObservableObject {
             guard !Task.isCancelled else { return }
             current = nil
         }
+    }
+
+    func setSourceAttempt(_ message: String?) {
+        guard sourceAttempt != message else { return }
+        sourceAttempt = message
     }
 }
 
