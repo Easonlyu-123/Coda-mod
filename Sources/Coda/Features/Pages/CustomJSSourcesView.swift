@@ -200,7 +200,7 @@ private struct CustomJSSourceEditor: View {
 
     @State private var name: String
     @State private var script: String
-    @State private var showsFileImporter = false
+    @StateObject private var filePicker = FilePicker()
     @State private var importError: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -248,7 +248,9 @@ private struct CustomJSSourceEditor: View {
                 }
                 Section {
                     Button {
-                        showsFileImporter = true
+                        #if os(iOS)
+                        pickScriptFile()
+                        #endif
                     } label: {
                         Label("从文件导入 .js", systemImage: "doc.badge.plus")
                     }
@@ -270,49 +272,47 @@ private struct CustomJSSourceEditor: View {
             }
             .pageFormStyle()
             #if os(iOS)
-            // .item (public.item) 覆盖文件 App 中 .js / .txt / 无扩展名等所有文件，
-            // 避免 UTType 判定差异导致点文件选不中。
-            .fileImporter(
-                isPresented: $showsFileImporter,
-                allowedContentTypes: [.item],
-                allowsMultipleSelection: false
-            ) { result in
-                handleImport(result)
-            }
+            .filePickerHost(filePicker)
             #endif
         }
     }
 
     #if os(iOS)
-    private func handleImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            guard url.startAccessingSecurityScopedResource() else {
-                importError = "无法读取所选文件"
+    /// iOS 26 的 SwiftUI fileImporter 会让 .js 无法选中；项目统一的 FilePicker
+    /// 用 UIKit 文档选择器 + 多选模式（显示「打开」按钮）+ asCopy 解决该问题。
+    private func pickScriptFile() {
+        filePicker.present([.item], asCopy: true, allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                handleImport(url)
+            case .failure(let error):
+                importError = "导入失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleImport(_ url: URL) {
+        let didStartAccess = url.startAccessingSecurityScopedResource()
+        defer { if didStartAccess { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            guard data.count <= 2 * 1024 * 1024 else {
+                importError = "脚本过大（上限 2 MB）"
                 return
             }
-            defer { url.stopAccessingSecurityScopedResource() }
-            do {
-                let data = try Data(contentsOf: url)
-                guard data.count <= 2 * 1024 * 1024 else {
-                    importError = "脚本过大（上限 2 MB）"
-                    return
-                }
-                guard let text = Self.decodeScript(data) else {
-                    importError = "无法以文本读取该脚本"
-                    return
-                }
-                script = text
-                if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    name = CustomJSSourceRuntime.scriptInfo(text).name ?? url.deletingPathExtension().lastPathComponent
-                }
-                importError = nil
-            } catch {
-                importError = "读取失败：\(error.localizedDescription)"
+            guard let text = Self.decodeScript(data) else {
+                importError = "无法以文本读取该脚本"
+                return
             }
-        case .failure(let error):
-            importError = "导入失败：\(error.localizedDescription)"
+            script = text
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                name = CustomJSSourceRuntime.scriptInfo(text).name ?? url.deletingPathExtension().lastPathComponent
+            }
+            importError = nil
+            ToastCenter.shared.show("已导入 \(url.lastPathComponent)")
+        } catch {
+            importError = "读取失败：\(error.localizedDescription)"
         }
     }
 

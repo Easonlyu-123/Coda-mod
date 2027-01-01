@@ -1132,11 +1132,9 @@ public struct IOSMainWindow: View {
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
-                // 文字沿用系统 tint 才能稳定着色；线性图标由 IOSTabBarAccentFixer
-                // 在 UITabBar 层设为 alwaysOriginal 主题色，避免 iOS 26 选中后掉色/变实心。
-                Label("我的", systemImage: "person.crop.circle")
-                    .symbolRenderingMode(.monochrome)
-                    .environment(\.symbolVariants, .none)
+                // 与「推荐」保持完全一致的结构，文字走系统 tint 才会着色；
+                // 线性图标由 IOSTabBarAccentFixer 在 UITabBar 层单独锁定。
+                iosTabLabel("我的", systemImage: "person.crop.circle")
             }
             // `.search` role 让系统把搜索渲染为与左侧选中圆球同级的独立
             // 液态玻璃圆球（位于 bottomAccessory 胶囊之外）：iOS 27 展开态
@@ -1411,6 +1409,12 @@ private final class TabBarAccentProbeView: UIView {
         let targets = named.isEmpty ? (items.count > 1 ? [items[1]] : []) : named
         for item in targets {
             if let tinted { item.selectedImage = tinted }
+            // 单项 appearance 优先级高于 TabBar 全局设置，直接锁住「我的」选中文字颜色。
+            var itemAppearance = item.standardAppearance ?? standard
+            itemAppearance.stackedLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+            itemAppearance.inlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+            itemAppearance.compactInlineLayoutAppearance.selected.titleTextAttributes = selectedAttrs
+            item.standardAppearance = itemAppearance
         }
     }
 
