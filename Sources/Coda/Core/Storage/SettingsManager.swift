@@ -111,6 +111,7 @@ final class SettingsManager: ObservableObject {
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
         static let coverReactiveColors = "settings.coverReactiveColors"
+        static let songFadeSeconds = "settings.songFadeSeconds"
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
@@ -284,6 +285,11 @@ final class SettingsManager: ObservableObject {
     @Published var coverReactiveColors: Bool {
         didSet { UserDefaults.standard.set(coverReactiveColors, forKey: Keys.coverReactiveColors) }
     }
+
+    /// 一首歌自然播完时淡出、下一首淡入的时长（秒）；0 表示关闭过渡。
+    @Published var songFadeSeconds: Double {
+        didSet { UserDefaults.standard.set(songFadeSeconds, forKey: Keys.songFadeSeconds) }
+    }
     private init() {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
@@ -332,5 +338,6 @@ final class SettingsManager: ObservableObject {
             Self.mainWindowAmbientBackgroundIntensityRange.upperBound
         )
         coverReactiveColors = defaults.object(forKey: Keys.coverReactiveColors) as? Bool ?? true
+        songFadeSeconds = defaults.object(forKey: Keys.songFadeSeconds) as? Double ?? 2
     }
 }

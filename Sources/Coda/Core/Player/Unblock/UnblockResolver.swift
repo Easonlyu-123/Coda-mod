@@ -17,17 +17,10 @@ enum UnblockResolver {
         let attemptedSources: Set<AudioSourceID>
     }
 
-    static let sourceTimeout: TimeInterval = 14
-    /// The LX Music parsing services can be slower than the platform APIs and
-    /// may retry one transient gateway failure internally.
-    static let lxMusicTimeout: TimeInterval = 20
-    /// 自定义 JS 脚本需在本地执行并发起多次网络请求，给足超时避免误判失败。
-    static let customTimeout: TimeInterval = 24
-    /// Generous enough that a slow first source never consumes the budget for
-    /// the remaining sources; playback still starts as soon as one succeeds.
+    /// 单个音源（含解析与直链探活）最多尝试 10 秒，超时立刻换下一个；
+    /// 一轮全部失败后由上层清失败记忆从头再来，应对网络抖动。
+    static let sourceTimeout: TimeInterval = 10
     static let totalTimeout: TimeInterval = 180
-    /// Qishui needs time to fetch and decrypt.
-    static let qishuiTimeout: TimeInterval = 24
 
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
     private static let builtInSources: [AudioSourceID: any UnblockSource] = [
@@ -96,18 +89,9 @@ enum UnblockResolver {
         return AudioQualityOption.unified(options)
     }
 
-    private static func timeout(for id: AudioSourceID) -> TimeInterval {
-        switch id {
-        case .lxMusic: return lxMusicTimeout
-        case .qishui: return qishuiTimeout
-        case .custom: return customTimeout
-        default: return sourceTimeout
-        }
-    }
-
-    /// Try sources strictly in the user's priority order. A slow or temporarily
-    /// failing source is never preempted by a lower-priority one, and a URL the
-    /// CDN rejects is skipped before the playback engine ever sees it.
+    /// Try sources strictly in the user's priority order. Each source gets a
+    /// hard 10-second budget covering both lookup and URL validation; a slow
+    /// source is never allowed to stall the round.
     private static func race(
         _ sources: [any UnblockSource],
         query: UnblockQuery,
@@ -115,19 +99,19 @@ enum UnblockResolver {
         onAttempt: ((AudioSourceID) -> Void)?
     ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
         var failed = Set<AudioSourceID>()
-        let budget = sources.reduce(0.0) { $0 + timeout(for: $1.id) }
+        let budget = sources.reduce(0.0) { $0 + sourceTimeout }
         let deadline = Date().addingTimeInterval(max(totalTimeout, budget + 15))
         for source in sources {
             guard !Task.isCancelled, Date() < deadline else { break }
             onAttempt?(source.id)
-            let timeout = Self.timeout(for: source.id)
-            guard let stream = await attempt(source, query: query, quality: quality, timeout: timeout),
-                  await isPlayable(stream.url) else {
-                failed.insert(source.id)
-                continue
+            let winner = await withTimeout(sourceTimeout) { () -> ResolvedAudioSource? in
+                guard let stream = await attempt(source, query: query, quality: quality),
+                      await isPlayable(stream.url) else { return nil }
+                return ResolvedAudioSource(id: source.id, url: stream.url, quality: stream.quality,
+                                           bitrate: stream.bitrate, title: stream.title)
             }
-            return (ResolvedAudioSource(id: source.id, url: stream.url, quality: stream.quality,
-                                        bitrate: stream.bitrate, title: stream.title), failed)
+            if let winner { return (winner, failed) }
+            failed.insert(source.id)
         }
         return (nil, failed)
     }
@@ -159,12 +143,11 @@ enum UnblockResolver {
     private static func attempt(
         _ source: any UnblockSource,
         query: UnblockQuery,
-        quality: AudioQuality,
-        timeout: TimeInterval
+        quality: AudioQuality
     ) async -> UnblockStream? {
         if await UnblockFailureMemory.shared.remembersMiss(source.id, query) { return nil }
         do {
-            let stream = try await withTimeout(timeout) { try await source.resolve(query, quality: quality) }
+            let stream = try await source.resolve(query, quality: quality)
             if stream == nil, !Task.isCancelled {
                 await UnblockFailureMemory.shared.rememberMiss(source.id, query)
             }

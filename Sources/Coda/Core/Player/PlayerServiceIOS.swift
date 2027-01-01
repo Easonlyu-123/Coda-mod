@@ -226,6 +226,11 @@ final class PlayerService: ObservableObject {
     private let engine = AudioPlaybackDeck()
     private var lastPlaybackCheckpoint = ContinuousClock.now
 
+    /// 歌曲自然播完时的淡出淡入状态（由 33ms 时钟采样驱动，不改用户音量）。
+    private var fadeOutActive = false
+    private var pendingSongFadeIn = false
+    private var fadeInTask: Task<Void, Never>?
+
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
     var livePlaybackTime: TimeInterval {
@@ -515,6 +520,7 @@ final class PlayerService: ObservableObject {
 
     func pause() {
         fmLoadID = nil
+        cancelSongFade(resetGain: true)
         AudioSourceAttemptTracker.shared.invalidate()
         cancelQishuiFeedLoad()
         if let resolution = trackResolution, resolution.generation == resolveGeneration {
@@ -598,6 +604,10 @@ final class PlayerService: ObservableObject {
         let target = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
         zzTrace("seek target=\(target) item=\(engine.itemID != nil) state=\(engine.state) progress=\(progress)")
         progress = target
+        if fadeOutActive {
+            fadeOutActive = false
+            if !pendingSongFadeIn { engine.setFadeGain(1) }
+        }
         guard let itemID = engine.itemID else {
             updateLyricsCursor(at: target)
             lyricsCursor.seekRevision &+= 1
@@ -790,6 +800,7 @@ final class PlayerService: ObservableObject {
         engine.onSeekCompleted = nil
         engine.onEnded = nil
         engine.onFailure = nil
+        if !pendingSongFadeIn { cancelSongFade(resetGain: true) }
         pendingSeek = nil
         let completion = seekCompletion
         seekCompletion = nil
@@ -820,7 +831,64 @@ final class PlayerService: ObservableObject {
             progress = seconds
             NowPlayingManager.shared.updateElapsed(seconds, rate: Double(engine.rate))
         }
+        updateSongFade(seconds: seconds)
         if isPlaying, lastPlaybackCheckpoint.duration(to: .now) >= .seconds(20) { persistState() }
+    }
+
+    /// 按实际播放时钟做结尾淡出与新歌淡入；增益只作用于解码后的声音，
+    /// 不影响 `volume` 滑块与持久化音量。
+    private func updateSongFade(seconds: TimeInterval) {
+        let transition = SettingsManager.shared.songFadeSeconds
+        if transition <= 0 {
+            if fadeOutActive || pendingSongFadeIn || fadeInTask != nil {
+                cancelSongFade(resetGain: true)
+            }
+            return
+        }
+        if pendingSongFadeIn {
+            if fadeInTask == nil, isPlaying, engine.state == .playing, !isBuffering {
+                startSongFadeIn(transition)
+            }
+            return
+        }
+        let shouldFadeOut = isPlaying && engine.state == .playing && !isBuffering
+            && duration > transition + 1 && seconds >= duration - transition
+        if shouldFadeOut {
+            fadeOutActive = true
+            let remaining = max(0, duration - seconds)
+            engine.setFadeGain(Float(min(max(remaining / transition, 0), 1)))
+        } else if fadeOutActive {
+            // 用户往回拖动进度条，恢复原音量。
+            fadeOutActive = false
+            engine.setFadeGain(1)
+        }
+    }
+
+    private func startSongFadeIn(_ transition: TimeInterval) {
+        fadeInTask?.cancel()
+        let duration = min(max(transition, 0.4), 1.6)
+        fadeInTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let steps = max(1, Int(duration / 0.02))
+            for step in 0...steps {
+                guard !Task.isCancelled, self.pendingSongFadeIn else { return }
+                self.engine.setFadeGain(Float(step) / Float(steps))
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            if !Task.isCancelled, self.pendingSongFadeIn {
+                self.engine.setFadeGain(1)
+                self.pendingSongFadeIn = false
+            }
+            self.fadeInTask = nil
+        }
+    }
+
+    private func cancelSongFade(resetGain: Bool) {
+        fadeInTask?.cancel()
+        fadeInTask = nil
+        fadeOutActive = false
+        pendingSongFadeIn = false
+        if resetGain { engine.setFadeGain(1) }
     }
 
     func toggleShuffle() {
@@ -1084,6 +1152,15 @@ final class PlayerService: ObservableObject {
         }
 
         guard isPlaying else { return }
+
+        let shouldFadeInNext = fadeOutActive && SettingsManager.shared.songFadeSeconds > 0
+        fadeOutActive = false
+        if shouldFadeInNext {
+            pendingSongFadeIn = true
+            engine.setFadeGain(0)
+        } else {
+            engine.setFadeGain(1)
+        }
 
         if repeatMode == .one, !isFMMode {
             scrobbled = false
@@ -1364,8 +1441,9 @@ final class PlayerService: ObservableObject {
         let token = tracker.begin()
         defer { tracker.end(token: token) }
 
-        // 音源瞬时抖动很常见：整轮全空或拿到的流本身放不了时，清掉失败记忆
-        // 与已试集合，换一批重新尝试，最多三轮；绝不因为一次失败就切下一首歌。
+        // 单个音源最多试 10 秒；一轮全部失败后清掉失败记忆与已试集合，
+        // 从第一个音源重新再来，最多三轮，应对网络抖动；绝不因失败切下一首歌。
+        attemptedUnblockSources.removeAll()
         for round in 0..<3 {
             guard generation == resolveGeneration,
                   !requiresActivePlayback || isPlaying
@@ -1374,8 +1452,8 @@ final class PlayerService: ObservableObject {
             if round > 0 {
                 await UnblockFailureMemory.shared.removeAll()
                 attemptedUnblockSources.removeAll()
-                tracker.note(String(localized: "正在换一批音源重试…"), token: token)
-                try? await Task.sleep(nanoseconds: UInt64(round * 400_000_000))
+                tracker.note(String(localized: "正在从头重试第 \(round + 1) 轮音源…"), token: token)
+                try? await Task.sleep(nanoseconds: 300_000_000)
                 guard generation == resolveGeneration else { return false }
             }
 
@@ -1428,6 +1506,7 @@ final class PlayerService: ObservableObject {
         // 已按用户设定的顺序轮换全部音源仍失败：停在当前这首，绝不自动跳下一首。
         // 清掉失败记忆，用户再次点击播放时会重新完整尝试所有音源。
         isPlaying = false
+        cancelSongFade(resetGain: true)
         clearEngine()
         releaseCurrentPlaybackResources()
         AudioSourceAttemptTracker.shared.invalidate()

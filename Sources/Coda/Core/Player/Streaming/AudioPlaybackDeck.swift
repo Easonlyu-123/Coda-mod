@@ -27,6 +27,8 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private var wantsPlayback = false
     private var playbackRate: Float = 1
     private var outputVolume: Float = 1
+    /// 歌曲淡出淡入的临时增益，不改动用户保存的音量。
+    private var fadeGain: Float = 1
     var httpDataSink: ((HTTPAudioDataChunk) -> Void)?
     var sampleSink: ((AVAudioPCMBuffer) -> Void)?
 
@@ -67,8 +69,14 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         get { outputVolume }
         set {
             outputVolume = newValue
-            if isReady { player?.volume = newValue }
+            if isReady { player?.volume = outputVolume * fadeGain }
         }
+    }
+
+    /// 设置 0...1 的过渡增益，仅影响当前正在播放的声音。
+    func setFadeGain(_ gain: Float) {
+        fadeGain = min(max(gain, 0), 1)
+        if isReady { player?.volume = outputVolume * fadeGain }
     }
 
     func load(_ source: URL, identifier: Int? = nil,
@@ -183,7 +191,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
             let completedSeek = isSeeking
             isSeeking = false
             if !wantsPlayback { player.pause() }
-            player.volume = outputVolume
+            player.volume = outputVolume * fadeGain
             transition(to: wantsPlayback ? .playing : .paused)
             loadContinuation?.resume(returning: true)
             loadContinuation = nil

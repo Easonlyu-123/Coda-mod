@@ -74,6 +74,21 @@ struct SettingsView: View {
                     .pageFormNavigationRow()
                 }
 
+                #if os(iOS)
+                Section("播放") {
+                    Picker("歌曲过渡", selection: $settings.songFadeSeconds) {
+                        Text("关闭").tag(0.0)
+                        Text("淡出淡入 1 秒").tag(1.0)
+                        Text("淡出淡入 2 秒").tag(2.0)
+                        Text("淡出淡入 3 秒").tag(3.0)
+                        Text("淡出淡入 4 秒").tag(4.0)
+                    }
+                    Text("一首歌播完时声音平滑淡出，下一首再淡入，让歌曲之间衔接更自然；手动切歌仍立即响应。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+                #endif
+
                 Section("主题") {
                     NavigationLink {
                         CodaThemeSettingsView()
